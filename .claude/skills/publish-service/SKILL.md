@@ -18,7 +18,7 @@ A service is deployed by zipping its directory and POSTing the zip to
 - It must be a valid, non-empty zip.
 
 In this repo the service is the repo root: `docker-compose.yml` builds the `Dockerfile`,
-which runs the headless Godot server (`scenes/server.tscn`) on port 8080.
+which runs the headless Godot server (`scenes/server.tscn`) on port 80.
 
 ## Manual deploy
 
