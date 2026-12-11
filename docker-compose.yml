@@ -1,8 +1,19 @@
 services:
   server:
     build: .
+    container_name: onlinerpgtest-server
+    restart: unless-stopped
     environment:
       PORT: "8080"
-    ports:
-      - "8080:8080"
-    restart: unless-stopped
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.onlinerpgtest-server.rule=Host(`onlinerpgtest-server.deraju.com`)"
+      - "traefik.http.routers.onlinerpgtest-server.entrypoints=websecure"
+      - "traefik.http.routers.onlinerpgtest-server.tls.certresolver=letsencrypt"
+      - "traefik.http.services.onlinerpgtest-server.loadbalancer.server.port=8080"
+
+networks:
+  traefik-net:
+    external: true

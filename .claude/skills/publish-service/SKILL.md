@@ -41,7 +41,12 @@ reason in `detail`. Never paste the token into chat, commits or logs; keep it in
 ## Publishing a NEW service
 
 1. Create the service directory with a `Dockerfile` and a `docker-compose.yml` at its
-   root (expose the port the service listens on).
+   root. Traefik fronts every service: join the external `traefik-net` network, add the
+   Traefik labels (router `Host(\`<app-name>.deraju.com\`)`, entrypoint `websecure`,
+   `tls.certresolver=letsencrypt`, loadbalancer port = the port the service listens on)
+   and do NOT publish host `ports:`. See this repo's `docker-compose.yml` for a template.
+   Without the labels Traefik has no router for the hostname and serves a self-signed
+   default certificate (`no alternative certificate subject name` errors).
 2. Pick the `<app-name>` (a lowercase slug) and use it in the deploy URL.
 3. Make sure `PUBLISH_TOKEN` is available (locally as an env var; for CI as the
    `PUBLISH_TOKEN` GitHub repo secret).
