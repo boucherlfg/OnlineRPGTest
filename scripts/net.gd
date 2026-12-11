@@ -3,6 +3,7 @@ extends Node
 ## server so that RPC node paths match.
 
 const DEFAULT_PORT := 8080
+# TODO: set to the public wss:// URL of the deployed game server.
 const PRODUCTION_URL := "wss://onlinerpgtest-server.fly.dev"
 
 signal input_received(peer_id: int, dir: Vector2)
@@ -15,7 +16,7 @@ func server_port() -> int:
 
 
 ## URL the web client connects to. Uses a local server when the page itself
-## is served from localhost, otherwise the production Fly.io server.
+## is served from localhost, otherwise the deployed production server.
 func server_url() -> String:
 	if OS.has_feature("web"):
 		var host = JavaScriptBridge.eval("window.location.hostname")
