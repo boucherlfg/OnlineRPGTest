@@ -28,6 +28,9 @@ jobs:
       - name: Run main scene headless for a few frames
         run: godot --headless --path . --quit-after 5
 
+      - name: Smoke-test the game server headless
+        run: godot --headless --path . res://scenes/server.tscn --quit-after 5
+
   export-web:
     name: Export static web build
     needs: validate
@@ -68,3 +71,21 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-server:
+    name: Deploy game server to Fly.io
+    needs: validate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "FLY_API_TOKEN secret not set; skipping server deploy."
+            exit 0
+          fi
+          flyctl deploy --remote-only
