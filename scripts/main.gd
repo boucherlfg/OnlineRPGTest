@@ -198,7 +198,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not playing:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_chat_edit.release_focus()
+		# Never treat taps on (or near) the chat bar as movement; the bar is
+		# padded for fat fingers and for the on-screen keyboard shifting layout.
+		if _chat_bar.visible and _chat_bar.get_global_rect().grow(16.0).has_point(event.position):
+			return
+		# While typing, a tap on the map only dismisses the keyboard.
+		if _chat_edit.has_focus():
+			_chat_edit.release_focus()
+			return
 		var target := get_global_mouse_position()
 		if Rect2(Vector2.ZERO, WorldMap.SIZE).has_point(target):
 			_marker = target
