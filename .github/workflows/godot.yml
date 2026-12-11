@@ -98,3 +98,20 @@ jobs:
             -F file=@/tmp/svc.zip)
           cat /tmp/resp.json; echo
           [ "$code" = "200" ]
+
+      - name: Check server is reachable over WebSocket
+        env:
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+        run: |
+          [ -n "$PUBLISH_TOKEN" ] || exit 0
+          url="https://${SERVICE_NAME}.deraju.com/"
+          for i in 1 2 3 4 5 6; do
+            echo "--- attempt $i"
+            curl -sS -m 20 -i --http1.1 \
+              -H "Connection: Upgrade" -H "Upgrade: websocket" \
+              -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+              "$url" 2>&1 | head -12 | tee /tmp/ws.txt
+            grep -q "101" /tmp/ws.txt && { echo "WebSocket handshake OK"; exit 0; }
+            sleep 10
+          done
+          echo "::warning::WebSocket handshake did not succeed"
