@@ -6,7 +6,10 @@ extends Node2D
 
 const W := 10
 const H := 16
-const PIXEL := 3.0  # screen pixels per sprite pixel
+const PIXEL := 4.0  # screen pixels per sprite pixel
+const BODY_Y := -8.0  # sprite centre relative to the node (feet end up below it)
+const TOP := BODY_Y - H * PIXEL / 2.0  # y of the top of the sprite
+const FEET := BODY_Y + H * PIXEL / 2.0
 
 const MASKS := {
 	"skin": [
@@ -135,6 +138,8 @@ var is_me := false
 var moving := false
 
 var _body: Node2D
+var _bubble: Label
+var _bubble_time := 0.0
 var _t := 0.0
 
 
@@ -167,7 +172,7 @@ static func look_for(id: int) -> Dictionary:
 func setup(id: int, display_name: String) -> void:
 	player_name = display_name
 	_body = Node2D.new()
-	_body.position = Vector2(0, -8)
+	_body.position = Vector2(0, BODY_Y)
 	add_child(_body)
 	var look := look_for(id)
 	for part in ORDER:
@@ -177,6 +182,37 @@ func setup(id: int, display_name: String) -> void:
 		s.scale = Vector2(PIXEL, PIXEL)
 		s.modulate = look[part]
 		_body.add_child(s)
+	_bubble = Label.new()
+	_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bubble.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bubble.z_index = 10
+	_bubble.add_theme_font_size_override("font_size", 18)
+	_bubble.add_theme_color_override("font_color", Color(0.1, 0.1, 0.12))
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(1, 1, 1, 0.94)
+	box.set_corner_radius_all(10)
+	box.content_margin_left = 10
+	box.content_margin_right = 10
+	box.content_margin_top = 5
+	box.content_margin_bottom = 5
+	_bubble.add_theme_stylebox_override("normal", box)
+	_bubble.hide()
+	add_child(_bubble)
+
+
+## Show a chat bubble above the character for a few seconds.
+func say(text: String) -> void:
+	var font := ThemeDB.fallback_font
+	var width := clampf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 24.0, 60.0, 240.0)
+	# Fix the width first so the text wraps at it (a label never shrinks back
+	# once it has grown tall from wrapping at a tiny width).
+	_bubble.text = ""
+	_bubble.custom_minimum_size = Vector2(width, 0)
+	_bubble.size = Vector2(width, 0)
+	_bubble.text = text
+	_bubble_time = 3.0 + minf(text.length() * 0.06, 5.0)
+	_bubble.show()
 
 
 func _process(delta: float) -> void:
@@ -184,15 +220,21 @@ func _process(delta: float) -> void:
 	var bob := 0.0
 	if moving:
 		bob = -absf(sin(_t * 14.0)) * 4.0
-	_body.position = Vector2(0, -8 + bob)
+	_body.position = Vector2(0, BODY_Y + bob)
+	if _bubble_time > 0.0:
+		_bubble_time -= delta
+		if _bubble_time <= 0.0:
+			_bubble.hide()
+		else:
+			_bubble.position = Vector2(-_bubble.size.x / 2.0, TOP - 30.0 - _bubble.size.y)
 
 
 func _draw() -> void:
 	# Ground shadow (and a ring under your own character).
-	draw_set_transform(Vector2(0, 16), 0.0, Vector2(1.0, 0.4))
-	draw_circle(Vector2.ZERO, 16.0, Color(0, 0, 0, 0.3))
+	draw_set_transform(Vector2(0, FEET - 2.0), 0.0, Vector2(1.0, 0.4))
+	draw_circle(Vector2.ZERO, 20.0, Color(0, 0, 0, 0.3))
 	if is_me:
-		draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 32, Color.WHITE, 2.5)
+		draw_arc(Vector2.ZERO, 25.0, 0.0, TAU, 32, Color.WHITE, 2.5)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	draw_string(ThemeDB.fallback_font, Vector2(-60, -H * PIXEL / 2.0 - 14), player_name,
+	draw_string(ThemeDB.fallback_font, Vector2(-60, TOP - 6.0), player_name,
 		HORIZONTAL_ALIGNMENT_CENTER, 120.0, 20)

@@ -21,6 +21,8 @@ var _play_button: Button
 var _status_label: Label
 var _hud: Label
 var _camera: Camera2D
+var _chat_bar: HBoxContainer
+var _chat_edit: LineEdit
 
 
 func _ready() -> void:
@@ -28,10 +30,12 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color(0.08, 0.09, 0.1))
 	_camera = Camera2D.new()
 	_camera.position_smoothing_enabled = true
-	_camera.limit_left = 0
-	_camera.limit_top = 0
-	_camera.limit_right = int(WorldMap.SIZE.x)
-	_camera.limit_bottom = int(WorldMap.SIZE.y)
+	# A little padding past the map edge so heads, names and chat bubbles of
+	# players standing at the border stay visible.
+	_camera.limit_left = -40
+	_camera.limit_top = -140
+	_camera.limit_right = int(WorldMap.SIZE.x) + 40
+	_camera.limit_bottom = int(WorldMap.SIZE.y) + 40
 	_camera.position = WorldMap.SIZE / 2.0
 	add_child(_camera)
 	_build_welcome()
@@ -39,6 +43,7 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_failed)
 	multiplayer.server_disconnected.connect(_on_disconnected)
 	Net.state_received.connect(_on_state)
+	Net.chat_received.connect(_on_chat)
 
 
 func _build_welcome() -> void:
@@ -92,6 +97,32 @@ func _build_welcome() -> void:
 	_hud.add_theme_font_size_override("font_size", 24)
 	_hud.hide()
 	layer.add_child(_hud)
+
+	_chat_bar = HBoxContainer.new()
+	_chat_bar.anchor_left = 0.0
+	_chat_bar.anchor_right = 1.0
+	_chat_bar.anchor_top = 1.0
+	_chat_bar.anchor_bottom = 1.0
+	_chat_bar.offset_left = 16
+	_chat_bar.offset_right = -16
+	_chat_bar.offset_top = -96
+	_chat_bar.offset_bottom = -16
+	_chat_bar.add_theme_constant_override("separation", 10)
+	_chat_bar.hide()
+	layer.add_child(_chat_bar)
+	_chat_edit = LineEdit.new()
+	_chat_edit.max_length = 80
+	_chat_edit.placeholder_text = "Say something..."
+	_chat_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chat_edit.add_theme_font_size_override("font_size", UI_FONT)
+	_chat_edit.text_submitted.connect(func(_t): _send_chat())
+	_chat_bar.add_child(_chat_edit)
+	var send := Button.new()
+	send.text = "Send"
+	send.custom_minimum_size = Vector2(140, 0)
+	send.add_theme_font_size_override("font_size", UI_FONT)
+	send.pressed.connect(_send_chat)
+	_chat_bar.add_child(send)
 	_name_edit.grab_focus()
 
 
@@ -114,6 +145,7 @@ func _on_connected() -> void:
 	playing = true
 	_welcome.hide()
 	_hud.show()
+	_chat_bar.show()
 
 
 func _on_failed() -> void:
@@ -131,6 +163,7 @@ func _on_disconnected() -> void:
 	_clear_characters()
 	_welcome.show()
 	_hud.hide()
+	_chat_bar.hide()
 	_status_label.text = "Disconnected from server."
 	_play_button.disabled = false
 	_name_edit.editable = true
@@ -146,10 +179,26 @@ func _on_state(state: Dictionary) -> void:
 				_chars.erase(id)
 
 
+func _send_chat() -> void:
+	var text := _chat_edit.text.strip_edges()
+	if text.is_empty():
+		return
+	Net.say.rpc_id(1, text)
+	_chat_edit.clear()
+	if DisplayServer.is_touchscreen_available():
+		_chat_edit.release_focus()  # close the on-screen keyboard
+
+
+func _on_chat(id: int, text: String) -> void:
+	if _chars.has(id):
+		_chars[id].say(text)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not playing:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_chat_edit.release_focus()
 		var target := get_global_mouse_position()
 		if Rect2(Vector2.ZERO, WorldMap.SIZE).has_point(target):
 			_marker = target

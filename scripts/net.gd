@@ -8,7 +8,9 @@ const PRODUCTION_URL := "wss://onlinerpgtest-server.deraju.com"
 
 signal join_requested(peer_id: int, player_name: String)
 signal move_requested(peer_id: int, target: Vector2)
+signal chat_requested(peer_id: int, text: String)
 signal state_received(state: Dictionary)
+signal chat_received(peer_id: int, text: String)
 
 
 func server_port() -> int:
@@ -49,3 +51,17 @@ func move_to(target: Vector2) -> void:
 @rpc("authority", "call_remote", "unreliable_ordered")
 func send_state(state: Dictionary) -> void:
 	state_received.emit(state)
+
+
+## Client -> server: say something (shown above the player's head).
+@rpc("any_peer", "call_remote", "reliable")
+func say(text: String) -> void:
+	if not multiplayer.is_server():
+		return
+	chat_requested.emit(multiplayer.get_remote_sender_id(), text)
+
+
+## Server -> clients: a validated chat message from a player.
+@rpc("authority", "call_remote", "reliable")
+func chat(peer_id: int, text: String) -> void:
+	chat_received.emit(peer_id, text)

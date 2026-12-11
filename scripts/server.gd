@@ -6,6 +6,8 @@ const WorldMap = preload("res://scripts/world_map.gd")
 
 const SPEED := 220.0
 const MAX_NAME_LENGTH := 16
+const MAX_CHAT_LENGTH := 80
+const CHAT_COOLDOWN_MSEC := 700
 const SEND_EVERY_N_TICKS := 3  # 60 physics ticks/s -> 20 snapshots/s
 
 # peer_id -> {"name": String, "pos": Vector2, "path": PackedVector2Array}
@@ -26,6 +28,7 @@ func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	Net.join_requested.connect(_on_join)
 	Net.move_requested.connect(_on_move)
+	Net.chat_requested.connect(_on_chat)
 	print("Server listening on port ", Net.server_port())
 
 
@@ -39,6 +42,7 @@ func _on_join(id: int, player_name: String) -> void:
 		"name": player_name,
 		"pos": WorldMap.cell_center(_random_open_cell()),
 		"path": PackedVector2Array(),
+		"last_chat": 0,
 	}
 	print("Player joined: ", player_name, " (", players.size(), " online)")
 
@@ -59,6 +63,20 @@ func _on_move(id: int, target: Vector2) -> void:
 	if path.size() > 1:
 		path.remove_at(0)  # skip the cell the player is already in
 	p["path"] = path
+
+
+func _on_chat(id: int, text: String) -> void:
+	if not players.has(id):
+		return
+	var now := Time.get_ticks_msec()
+	if now - int(players[id]["last_chat"]) < CHAT_COOLDOWN_MSEC:
+		return  # rate limit
+	text = text.replace("\n", " ").replace("\r", " ").strip_edges().left(MAX_CHAT_LENGTH)
+	if text.is_empty():
+		return
+	players[id]["last_chat"] = now
+	print("[chat] ", players[id]["name"], ": ", text)
+	Net.chat.rpc(id, text)
 
 
 func _random_open_cell() -> Vector2i:
