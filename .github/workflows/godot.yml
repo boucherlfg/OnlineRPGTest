@@ -91,6 +91,10 @@ jobs:
             exit 0
           fi
           zip -qr /tmp/svc.zip . -x '.git/*' '.godot/*' 'build/*'
-          curl -fsS --max-time 1500 -X POST "https://publisher.deraju.com/deploy/${SERVICE_NAME}" \
+          unzip -l /tmp/svc.zip | grep -E 'docker-compose\.yml' || echo "NO COMPOSE FILE IN ZIP"
+          code=$(curl -sS --max-time 1500 -o /tmp/resp.json -w '%{http_code}' -X POST \
+            "https://publisher.deraju.com/deploy/${SERVICE_NAME}" \
             -H "Authorization: Bearer ${PUBLISH_TOKEN}" \
-            -F file=@/tmp/svc.zip
+            -F file=@/tmp/svc.zip)
+          cat /tmp/resp.json; echo
+          [ "$code" = "200" ]
