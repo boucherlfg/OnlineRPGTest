@@ -2,7 +2,7 @@ extends Node
 ## Shared networking autoload (/root/Net). Must exist on both client and
 ## server so that RPC node paths match.
 
-const DEFAULT_PORT := 80
+const DEFAULT_PORT := 8080
 # Published services are reachable at <name>.deraju.com.
 const PRODUCTION_URL := "wss://onlinerpgtest-server.deraju.com"
 
