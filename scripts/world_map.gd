@@ -4,7 +4,7 @@ extends RefCounted
 
 const CELL := 40
 const COLS := 32
-const ROWS := 18
+const ROWS := 32
 const SIZE := Vector2(COLS * CELL, ROWS * CELL)
 # Walls in cell coordinates (x, y, width, height).
 const WALLS := [
@@ -13,6 +13,11 @@ const WALLS := [
 	Rect2i(22, 2, 1, 6),
 	Rect2i(4, 13, 7, 1),
 	Rect2i(26, 11, 1, 6),
+	Rect2i(6, 18, 1, 8),
+	Rect2i(12, 22, 10, 1),
+	Rect2i(24, 20, 1, 8),
+	Rect2i(15, 26, 1, 5),
+	Rect2i(3, 29, 8, 1),
 ]
 
 
