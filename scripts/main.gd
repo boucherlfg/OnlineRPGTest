@@ -2,6 +2,7 @@ extends Node2D
 ## Web client: welcome window (pick a name, press Play), then click to move.
 
 const WorldMap = preload("res://scripts/world_map.gd")
+const Character = preload("res://scripts/character.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
@@ -9,6 +10,7 @@ const UI_FONT := 28
 var status := ""
 var targets := {}  # peer_id -> {"pos": Vector2, "name": String} from the server
 var shown := {}    # peer_id -> interpolated position being drawn
+var _chars := {}   # peer_id -> Character node
 var playing := false
 var _marker := Vector2.INF
 var _marker_time := 0.0
@@ -22,6 +24,7 @@ var _camera: Camera2D
 
 
 func _ready() -> void:
+	y_sort_enabled = true  # characters lower on screen draw in front
 	RenderingServer.set_default_clear_color(Color(0.08, 0.09, 0.1))
 	_camera = Camera2D.new()
 	_camera.position_smoothing_enabled = true
@@ -125,6 +128,7 @@ func _on_disconnected() -> void:
 	multiplayer.multiplayer_peer = null
 	targets.clear()
 	shown.clear()
+	_clear_characters()
 	_welcome.show()
 	_hud.hide()
 	_status_label.text = "Disconnected from server."
@@ -137,6 +141,9 @@ func _on_state(state: Dictionary) -> void:
 	for id in shown.keys():
 		if not state.has(id):
 			shown.erase(id)
+			if _chars.has(id):
+				_chars[id].queue_free()
+				_chars.erase(id)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -151,9 +158,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	var my_id := multiplayer.get_unique_id() if playing else -1
 	for id in targets:
 		var pos: Vector2 = targets[id]["pos"]
 		shown[id] = shown.get(id, pos).lerp(pos, 0.3)
+		if not _chars.has(id):
+			var c := Character.new()
+			add_child(c)
+			c.setup(id, targets[id]["name"])
+			c.is_me = id == my_id
+			_chars[id] = c
+		_chars[id].position = shown[id]
+		_chars[id].moving = shown[id].distance_to(pos) > 3.0
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
 	if shown.has(me):
@@ -169,16 +185,11 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2(r.position * WorldMap.CELL), Vector2(r.size * WorldMap.CELL)), Color(0.35, 0.3, 0.28))
 	if not playing:
 		return
-	var font := ThemeDB.fallback_font
 	if _marker_time > 0.0:
 		draw_arc(_marker, 28.0 * (1.0 - _marker_time), 0.0, TAU, 24, Color.WHITE, 3.0)
-	var me := multiplayer.get_unique_id()
-	for id in shown:
-		var pos: Vector2 = shown[id]
-		var color := Color.from_hsv(fposmod(float(id) * 0.61803, 1.0), 0.6, 0.95)
-		var rect := Rect2(pos - Vector2(SIZE, SIZE) / 2.0, Vector2(SIZE, SIZE))
-		draw_rect(rect, color)
-		if id == me:
-			draw_rect(rect.grow(3), Color.WHITE, false, 2.0)
-		draw_string(font, pos + Vector2(-60, -SIZE / 2.0 - 8), targets[id]["name"],
-			HORIZONTAL_ALIGNMENT_CENTER, 120.0, 20)
+
+
+func _clear_characters() -> void:
+	for c in _chars.values():
+		c.queue_free()
+	_chars.clear()
