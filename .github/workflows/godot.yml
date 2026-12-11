@@ -1,0 +1,29 @@
+name: Godot CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: Import and validate project
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import project (parses all scripts and scenes)
+        run: godot --headless --import --path . 2>&1 | tee import.log
+
+      - name: Fail on script or scene errors
+        run: |
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR: Failed" import.log; then
+            echo "Errors found while importing the project"
+            exit 1
+          fi
+
+      - name: Run main scene headless for a few frames
+        run: godot --headless --path . --quit-after 5
