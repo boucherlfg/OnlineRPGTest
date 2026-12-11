@@ -47,8 +47,9 @@ reason in `detail`. Never paste the token into chat, commits or logs; keep it in
    `PUBLISH_TOKEN` GitHub repo secret).
 4. Run the deploy above, or add/adjust the `deploy-server` job in
    `.github/workflows/godot.yml` (set `SERVICE_NAME`) and push to `main`.
-5. Note the service's public `wss://`/`https://` URL and point clients at it (for this
-   game: `PRODUCTION_URL` in `scripts/net.gd`).
+5. The service is then reachable at `https://<app-name>.deraju.com` (`wss://` for
+   WebSockets). Point clients at it (for this game: `PRODUCTION_URL` in
+   `scripts/net.gd`, currently `wss://onlinerpgtest-server.deraju.com`).
 
 ## Troubleshooting (HTTP 400 `detail` values)
 

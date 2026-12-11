@@ -3,8 +3,8 @@ extends Node
 ## server so that RPC node paths match.
 
 const DEFAULT_PORT := 8080
-# TODO: set to the public wss:// URL of the deployed game server.
-const PRODUCTION_URL := "wss://onlinerpgtest-server.fly.dev"
+# Published services are reachable at <name>.deraju.com.
+const PRODUCTION_URL := "wss://onlinerpgtest-server.deraju.com"
 
 signal join_requested(peer_id: int, player_name: String)
 signal move_requested(peer_id: int, target: Vector2)
