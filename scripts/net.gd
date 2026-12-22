@@ -17,6 +17,7 @@ signal trees_synced(felled: Array)
 signal item_spawned_received(id: int, pos: Vector2)
 signal item_removed_received(id: int)
 signal items_synced(items: Dictionary)
+signal inventory_received(slots: Array)
 signal state_received(state: Dictionary)
 signal chat_received(peer_id: int, text: String)
 
@@ -120,3 +121,10 @@ func item_removed(id: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func items_sync(items: Dictionary) -> void:
 	items_synced.emit(items)
+
+
+## Server -> one client: that player's inventory. Each slot is null or
+## {"item": String, "count": int}.
+@rpc("authority", "call_remote", "reliable")
+func inventory(slots: Array) -> void:
+	inventory_received.emit(slots)

@@ -3,6 +3,7 @@ extends Node
 ##   godot --headless --path . res://scenes/server.tscn
 
 const WorldMap = preload("res://scripts/world_map.gd")
+const Items = preload("res://scripts/items.gd")
 
 const SPEED := 220.0
 const MAX_NAME_LENGTH := 16
@@ -17,7 +18,8 @@ const PICKUP_RADIUS := 26.0
 const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
 
 # peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
-# null), "chop_timer", "chopping", "wood"}
+# null), "chop_timer", "chopping", "inventory" (Items.SLOTS entries, each
+# null or {"item", "count"})}
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
 var _regrow := {}   # felled tree cell -> seconds until it regrows
@@ -64,8 +66,9 @@ func _on_join(id: int, player_name: String) -> void:
 		"chop_cell": null,
 		"chop_timer": 0.0,
 		"chopping": false,
-		"wood": 0,
+		"inventory": _empty_inventory(),
 	}
+	Net.inventory.rpc_id(id, players[id]["inventory"])
 	Net.trees_sync.rpc_id(id, _regrow.keys())
 	var logs := {}
 	for item_id in _items:
@@ -162,7 +165,7 @@ func _physics_process(delta: float) -> void:
 		var state := {}
 		for id in players:
 			var p: Dictionary = players[id]
-			state[id] = {"pos": p["pos"], "name": p["name"], "chopping": p["chopping"], "wood": p["wood"]}
+			state[id] = {"pos": p["pos"], "name": p["name"], "chopping": p["chopping"]}
 		Net.send_state.rpc(state)
 
 
@@ -273,14 +276,47 @@ func _update_items(delta: float) -> void:
 		item["age"] += delta
 		var taken_by := -1
 		for pid in players:
-			if players[pid]["pos"].distance_to(item["pos"]) <= PICKUP_RADIUS:
+			if players[pid]["pos"].distance_to(item["pos"]) <= PICKUP_RADIUS \
+					and _has_room(players[pid]["inventory"], "log"):
 				taken_by = pid
 				break
 		if taken_by != -1:
-			players[taken_by]["wood"] += 1
-			print(players[taken_by]["name"], " picked up a log (wood: ", players[taken_by]["wood"], ")")
+			_add_item(players[taken_by]["inventory"], "log", 1)
+			Net.inventory.rpc_id(taken_by, players[taken_by]["inventory"])
+			print(players[taken_by]["name"], " picked up a log")
 		elif item["age"] < LOG_LIFETIME:
 			continue
 		_items.erase(item_id)
 		if _broadcast_possible():
 			Net.item_removed.rpc(item_id)
+
+
+func _empty_inventory() -> Array:
+	var slots := []
+	slots.resize(Items.SLOTS)  # filled with null
+	return slots
+
+
+## Is there a slot that can take one more of `item` (matching stack or empty)?
+func _has_room(inv: Array, item: String) -> bool:
+	for slot in inv:
+		if slot == null or (slot["item"] == item and slot["count"] < Items.max_stack(item)):
+			return true
+	return false
+
+
+## Add `amount` of `item`, topping up stacks first. Returns how many fit.
+func _add_item(inv: Array, item: String, amount: int) -> int:
+	var left := amount
+	for i in inv.size():  # existing stacks first
+		var slot = inv[i]
+		if slot != null and slot["item"] == item and left > 0:
+			var add := mini(left, Items.max_stack(item) - slot["count"])
+			slot["count"] += add
+			left -= add
+	for i in inv.size():  # then empty slots
+		if inv[i] == null and left > 0:
+			var add := mini(left, Items.max_stack(item))
+			inv[i] = {"item": item, "count": add}
+			left -= add
+	return amount - left

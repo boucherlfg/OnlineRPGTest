@@ -43,6 +43,20 @@ static func _texture(part: String) -> ImageTexture:
 	return _textures[part]
 
 
+## Composite icon (bark + cut end) for inventory slots.
+static func icon_texture() -> ImageTexture:
+	if not _textures.has("icon"):
+		var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+		for y in H:
+			for x in W:
+				if MASKS["body"][y][x] == "#":
+					img.set_pixel(x, y, BARK)
+				if MASKS["end"][y][x] == "#":
+					img.set_pixel(x, y, WOOD)
+		_textures["icon"] = ImageTexture.create_from_image(img)
+	return _textures["icon"]
+
+
 func setup(id: int, pos: Vector2) -> void:
 	position = pos
 	rotation = (float((id * 7919) % 100) / 100.0 - 0.5) * 0.9  # a little variety

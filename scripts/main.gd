@@ -5,6 +5,7 @@ const WorldMap = preload("res://scripts/world_map.gd")
 const Character = preload("res://scripts/character.gd")
 const TreeSprite = preload("res://scripts/tree.gd")
 const LogItem = preload("res://scripts/log_item.gd")
+const Items = preload("res://scripts/items.gd")
 const Ground = preload("res://scripts/ground.gd")
 
 const SIZE := 32.0
@@ -17,7 +18,10 @@ var targets := {}  # peer_id -> {"pos": Vector2, "name": String} from the server
 var shown := {}    # peer_id -> interpolated position being drawn
 var _chars := {}   # peer_id -> Character node
 var _tree_nodes := {}  # tree cell -> TreeSprite
-var _wood := 0
+var _item_totals := {}  # item name -> how many the player carries (for +N popups)
+var _slot_icons: Array[TextureRect] = []
+var _slot_counts: Array[Label] = []
+var _inv_bar: HBoxContainer
 var _log_nodes := {}  # item id -> LogItem
 var playing := false
 var _attempt := 0
@@ -59,6 +63,7 @@ func _ready() -> void:
 	Net.item_spawned_received.connect(_on_item_spawned)
 	Net.item_removed_received.connect(_on_item_removed)
 	Net.items_synced.connect(_on_items_synced)
+	Net.inventory_received.connect(_on_inventory)
 
 
 ## Follow `focus`, keeping the map in view. On an axis where the screen is
@@ -242,7 +247,88 @@ func _build_welcome() -> void:
 	send.add_theme_font_size_override("font_size", UI_FONT)
 	send.pressed.connect(_send_chat)
 	_chat_bar.add_child(send)
+	_build_inventory(layer)
 	_name_edit.grab_focus()
+
+
+## 10-slot inventory bar, bottom-left, directly above the chat bar.
+func _build_inventory(layer: CanvasLayer) -> void:
+	const SLOT := 64
+	const GAP := 4
+	_inv_bar = HBoxContainer.new()
+	_inv_bar.anchor_left = 0.0
+	_inv_bar.anchor_right = 0.0
+	_inv_bar.anchor_top = 1.0
+	_inv_bar.anchor_bottom = 1.0
+	_inv_bar.offset_left = 16
+	_inv_bar.offset_right = 16 + Items.SLOTS * SLOT + (Items.SLOTS - 1) * GAP
+	_inv_bar.offset_top = -(96 + 8 + SLOT)
+	_inv_bar.offset_bottom = -(96 + 8)
+	_inv_bar.add_theme_constant_override("separation", GAP)
+	_inv_bar.hide()
+	layer.add_child(_inv_bar)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.09, 0.1, 0.82)
+	style.border_color = Color(0.55, 0.5, 0.42, 0.9)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(6)
+	for i in Items.SLOTS:
+		var slot := Panel.new()
+		slot.custom_minimum_size = Vector2(SLOT, SLOT)
+		slot.add_theme_stylebox_override("panel", style)
+		_inv_bar.add_child(slot)
+		var icon := TextureRect.new()
+		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		icon.offset_left = 8
+		icon.offset_right = -8
+		icon.offset_top = 8
+		icon.offset_bottom = -8
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.hide()
+		slot.add_child(icon)
+		var count := Label.new()
+		count.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		count.offset_left = -40
+		count.offset_top = -26
+		count.offset_right = -5
+		count.offset_bottom = -2
+		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		count.add_theme_font_size_override("font_size", 20)
+		count.add_theme_color_override("font_outline_color", Color.BLACK)
+		count.add_theme_constant_override("outline_size", 5)
+		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		count.hide()
+		slot.add_child(count)
+		_slot_icons.append(icon)
+		_slot_counts.append(count)
+
+
+## The server sent this player's inventory: refresh the slots, and show a
+## "+N Item" popup for anything gained.
+func _on_inventory(slots: Array) -> void:
+	var totals := {}
+	for i in Items.SLOTS:
+		var slot = slots[i] if i < slots.size() else null
+		if slot == null:
+			_slot_icons[i].hide()
+			_slot_counts[i].hide()
+			continue
+		var item: String = slot["item"]
+		var count: int = slot["count"]
+		totals[item] = totals.get(item, 0) + count
+		_slot_icons[i].texture = Items.icon(item)
+		_slot_icons[i].show()
+		_slot_counts[i].text = str(count)
+		_slot_counts[i].visible = count > 1
+	var my_id := multiplayer.get_unique_id()
+	for item in totals:
+		var gained: int = totals[item] - _item_totals.get(item, 0)
+		if gained > 0 and _chars.has(my_id):
+			_chars[my_id].popup("+%d %s" % [gained, Items.display_name(item)])
+	_item_totals = totals
 
 
 func _on_play() -> void:
@@ -272,6 +358,7 @@ func _on_connected() -> void:
 	_welcome.hide()
 	_hud.show()
 	_chat_bar.show()
+	_inv_bar.show()
 
 
 func _on_failed() -> void:
@@ -299,6 +386,9 @@ func _on_disconnected() -> void:
 	_welcome.show()
 	_hud.hide()
 	_chat_bar.hide()
+	_inv_bar.hide()
+	_item_totals = {}
+	_on_inventory([])
 	_status_label.text = "Disconnected from server."
 	_play_button.disabled = false
 	_name_edit.editable = true
@@ -337,6 +427,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		# padded for fat fingers and for the on-screen keyboard shifting layout.
 		if _chat_bar.visible and _chat_bar.get_global_rect().grow(16.0).has_point(event.position):
 			return
+		if _inv_bar.visible and _inv_bar.get_global_rect().grow(8.0).has_point(event.position):
+			return
 		# While typing, a tap on the map only dismisses the keyboard.
 		if _chat_edit.has_focus():
 			_chat_edit.release_focus()
@@ -366,16 +458,11 @@ func _process(delta: float) -> void:
 		_chars[id].position = shown[id]
 		_chars[id].moving = shown[id].distance_to(pos) > 3.0
 		_chars[id].chopping = targets[id].get("chopping", false)
-		if id == my_id:
-			var wood: int = targets[id].get("wood", 0)
-			if wood > _wood:
-				_chars[id].popup("+%d wood" % (wood - _wood))
-			_wood = wood
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	if playing:
-		_hud.text = "%d online - tap to move, tap a tree to chop it - Wood: %d" % [shown.size(), _wood]
+		_hud.text = "%d online - tap to move, tap a tree to chop it" % shown.size()
 	queue_redraw()
 
 
