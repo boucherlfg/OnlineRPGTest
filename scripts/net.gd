@@ -9,6 +9,11 @@ const PRODUCTION_URL := "wss://onlinerpgtest-server.deraju.com"
 signal join_requested(peer_id: int, player_name: String)
 signal move_requested(peer_id: int, target: Vector2)
 signal chat_requested(peer_id: int, text: String)
+signal chop_requested(peer_id: int, cell: Vector2i)
+signal tree_hit_received(cell: Vector2i, hp: int)
+signal tree_felled_received(cell: Vector2i)
+signal tree_grown_received(cell: Vector2i)
+signal trees_synced(felled: Array)
 signal state_received(state: Dictionary)
 signal chat_received(peer_id: int, text: String)
 
@@ -65,3 +70,33 @@ func say(text: String) -> void:
 @rpc("authority", "call_remote", "reliable")
 func chat(peer_id: int, text: String) -> void:
 	chat_received.emit(peer_id, text)
+
+
+## Client -> server: walk to a tree and chop it down.
+@rpc("any_peer", "call_remote", "reliable")
+func chop_tree(cell: Vector2i) -> void:
+	if not multiplayer.is_server():
+		return
+	chop_requested.emit(multiplayer.get_remote_sender_id(), cell)
+
+
+## Server -> clients: a tree was hit (hp left) / felled / regrown.
+@rpc("authority", "call_remote", "reliable")
+func tree_hit(cell: Vector2i, hp: int) -> void:
+	tree_hit_received.emit(cell, hp)
+
+
+@rpc("authority", "call_remote", "reliable")
+func tree_felled(cell: Vector2i) -> void:
+	tree_felled_received.emit(cell)
+
+
+@rpc("authority", "call_remote", "reliable")
+func tree_grown(cell: Vector2i) -> void:
+	tree_grown_received.emit(cell)
+
+
+## Server -> one joining client: the trees that are currently felled.
+@rpc("authority", "call_remote", "reliable")
+func trees_sync(felled: Array) -> void:
+	trees_synced.emit(felled)

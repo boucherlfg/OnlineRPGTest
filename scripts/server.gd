@@ -9,15 +9,23 @@ const MAX_NAME_LENGTH := 16
 const MAX_CHAT_LENGTH := 80
 const CHAT_COOLDOWN_MSEC := 700
 const SEND_EVERY_N_TICKS := 3  # 60 physics ticks/s -> 20 snapshots/s
+const TREE_HP := 3             # axe hits to fell a tree
+const CHOP_INTERVAL := 0.9     # seconds per hit
+const REGROW_TIME := 45.0      # seconds until a felled tree regrows
 
-# peer_id -> {"name": String, "pos": Vector2, "path": PackedVector2Array}
+# peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
+# null), "chop_timer", "chopping", "wood"}
 var players := {}
+var _tree_hp := {}  # standing tree cell -> hits left
+var _regrow := {}   # felled tree cell -> seconds until it regrows
 var _astar: AStarGrid2D
 var _tick := 0
 
 
 func _ready() -> void:
 	_astar = WorldMap.make_astar()
+	for cell in WorldMap.trees():
+		_tree_hp[cell] = TREE_HP
 	var peer := WebSocketMultiplayerPeer.new()
 	var err := peer.create_server(Net.server_port())
 	if err != OK:
@@ -29,7 +37,12 @@ func _ready() -> void:
 	Net.join_requested.connect(_on_join)
 	Net.move_requested.connect(_on_move)
 	Net.chat_requested.connect(_on_chat)
+	Net.chop_requested.connect(_on_chop)
 	print("Server listening on port ", Net.server_port())
+
+
+func _broadcast_possible() -> bool:
+	return not multiplayer.get_peers().is_empty()
 
 
 func _on_join(id: int, player_name: String) -> void:
@@ -43,7 +56,12 @@ func _on_join(id: int, player_name: String) -> void:
 		"pos": WorldMap.cell_center(_random_open_cell()),
 		"path": PackedVector2Array(),
 		"last_chat": 0,
+		"chop_cell": null,
+		"chop_timer": 0.0,
+		"chopping": false,
+		"wood": 0,
 	}
+	Net.trees_sync.rpc_id(id, _regrow.keys())
 	print("Player joined: ", player_name, " (", players.size(), " online)")
 
 
@@ -53,16 +71,53 @@ func _on_peer_disconnected(id: int) -> void:
 		players.erase(id)
 
 
+func _stop_chopping(p: Dictionary) -> void:
+	p["chop_cell"] = null
+	p["chopping"] = false
+	p["chop_timer"] = 0.0
+
+
 func _on_move(id: int, target: Vector2) -> void:
 	if not players.has(id) or not is_finite(target.x) or not is_finite(target.y):
 		return
 	var p: Dictionary = players[id]
+	_stop_chopping(p)
 	var from := WorldMap.world_to_cell(p["pos"])
 	var to := WorldMap.nearest_open(WorldMap.world_to_cell(target))
 	var path := _astar.get_point_path(from, to)
 	if path.size() > 1:
 		path.remove_at(0)  # skip the cell the player is already in
 	p["path"] = path
+
+
+## Walk next to a standing tree and start chopping it.
+func _on_chop(id: int, cell: Vector2i) -> void:
+	if not players.has(id) or not _tree_hp.has(cell):
+		return
+	var p: Dictionary = players[id]
+	var from := WorldMap.world_to_cell(p["pos"])
+	# Free cells around the tree, nearest to the player first.
+	var spots: Array[Vector2i] = []
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var n := cell + Vector2i(dx, dy)
+			if (dx != 0 or dy != 0) and n.x >= 0 and n.y >= 0 \
+					and n.x < WorldMap.COLS and n.y < WorldMap.ROWS \
+					and not WorldMap.is_blocked(n):
+				spots.append(n)
+	spots.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return WorldMap.cell_center(a).distance_squared_to(p["pos"]) \
+			< WorldMap.cell_center(b).distance_squared_to(p["pos"]))
+	for spot in spots:
+		var path := _astar.get_point_path(from, spot)
+		if path.is_empty():
+			continue  # unreachable, try the next spot
+		if path.size() > 1:
+			path.remove_at(0)
+		_stop_chopping(p)
+		p["path"] = path
+		p["chop_cell"] = cell
+		return
 
 
 func _on_chat(id: int, text: String) -> void:
@@ -90,11 +145,14 @@ func _random_open_cell() -> Vector2i:
 func _physics_process(delta: float) -> void:
 	for id in players:
 		_advance(players[id], SPEED * delta)
+		_update_chopping(id, delta)
+	_update_regrowth(delta)
 	_tick += 1
 	if _tick % SEND_EVERY_N_TICKS == 0 and not players.is_empty():
 		var state := {}
 		for id in players:
-			state[id] = {"pos": players[id]["pos"], "name": players[id]["name"]}
+			var p: Dictionary = players[id]
+			state[id] = {"pos": p["pos"], "name": p["name"], "chopping": p["chopping"], "wood": p["wood"]}
 		Net.send_state.rpc(state)
 
 
@@ -111,3 +169,67 @@ func _advance(p: Dictionary, distance: float) -> void:
 			p["pos"] = p["pos"].move_toward(to, distance)
 			distance = 0.0
 	p["path"] = path
+
+
+func _update_chopping(id: int, delta: float) -> void:
+	var p: Dictionary = players[id]
+	if p["chop_cell"] == null:
+		return
+	var tree: Vector2i = p["chop_cell"]
+	if not _tree_hp.has(tree):  # felled by someone else meanwhile
+		_stop_chopping(p)
+		return
+	if not p["path"].is_empty():
+		p["chopping"] = false  # still walking to the tree
+		return
+	var here := WorldMap.world_to_cell(p["pos"])
+	if maxi(absi(here.x - tree.x), absi(here.y - tree.y)) > 1:
+		_stop_chopping(p)
+		return
+	p["chopping"] = true
+	p["chop_timer"] += delta
+	if p["chop_timer"] >= CHOP_INTERVAL:
+		p["chop_timer"] -= CHOP_INTERVAL
+		_hit_tree(id, tree)
+
+
+func _hit_tree(id: int, tree: Vector2i) -> void:
+	var hp: int = _tree_hp[tree] - 1
+	if hp > 0:
+		_tree_hp[tree] = hp
+		if _broadcast_possible():
+			Net.tree_hit.rpc(tree, hp)
+		return
+	# Felled: it stops blocking movement, the chopper gets wood, it regrows later.
+	_tree_hp.erase(tree)
+	_regrow[tree] = REGROW_TIME
+	WorldMap.set_tree_alive(tree, false)
+	_astar.set_point_solid(tree, false)
+	players[id]["wood"] += 1
+	print(players[id]["name"], " felled a tree (wood: ", players[id]["wood"], ")")
+	if _broadcast_possible():
+		Net.tree_felled.rpc(tree)
+	for pid in players:  # anyone else chopping it stops
+		if players[pid]["chop_cell"] == tree:
+			_stop_chopping(players[pid])
+
+
+func _update_regrowth(delta: float) -> void:
+	for tree in _regrow.keys():
+		_regrow[tree] -= delta
+		if _regrow[tree] > 0.0:
+			continue
+		var centre := WorldMap.cell_center(tree)
+		var blocked := false
+		for pid in players:  # don't regrow on top of a player
+			if players[pid]["pos"].distance_to(centre) < WorldMap.CELL:
+				blocked = true
+		if blocked:
+			_regrow[tree] = 3.0
+			continue
+		_regrow.erase(tree)
+		_tree_hp[tree] = TREE_HP
+		WorldMap.set_tree_alive(tree, true)
+		_astar.set_point_solid(tree, true)
+		if _broadcast_possible():
+			Net.tree_grown.rpc(tree)

@@ -133,17 +133,42 @@ const SHIRT := ["#d64545", "#3f7fd9", "#3fae5a", "#e0b83a", "#9b59d0", "#e07b3a"
 const PANTS := ["#2d3a5a", "#4a4a4a", "#6b4a2b", "#3b6b4a", "#7a7a7a", "#222222"]
 const SHOES := ["#1c1c1c", "#6b3a1e", "#e8e8e8", "#b03030"]
 
+const AXE_MASKS := {
+	"handle": [
+		"......",
+		"..#...",
+		"..#...",
+		"..#...",
+		"..#...",
+		"..#...",
+		"..#...",
+		"..#...",
+	],
+	"head": [
+		"..###.",
+		"..####",
+		"..###.",
+		"......",
+		"......",
+		"......",
+		"......",
+		"......",
+	],
+}
+
 static var _textures := {}
 
 var player_name := ""
 var is_me := false
 var moving := false
+var chopping := false
 
 var _body: Node2D
 var _bubble: Label
 var _bubble_time := 0.0
 var _t := 0.0
 var _walk_grace := 0.0
+var _axe: Node2D
 
 
 static func _texture(part: String) -> ImageTexture:
@@ -156,6 +181,19 @@ static func _texture(part: String) -> ImageTexture:
 					img.set_pixel(x, y, Color.WHITE)
 		_textures[part] = ImageTexture.create_from_image(img)
 	return _textures[part]
+
+
+static func _axe_texture(part: String) -> ImageTexture:
+	var key := "axe_" + part
+	if not _textures.has(key):
+		var rows: Array = AXE_MASKS[part]
+		var img := Image.create(6, 8, false, Image.FORMAT_RGBA8)
+		for y in 8:
+			for x in 6:
+				if rows[y][x] == "#":
+					img.set_pixel(x, y, Color.WHITE)
+		_textures[key] = ImageTexture.create_from_image(img)
+	return _textures[key]
 
 
 ## Deterministic outfit for a peer id.
@@ -185,6 +223,19 @@ func setup(id: int, display_name: String) -> void:
 		s.scale = Vector2(PIXEL, PIXEL)
 		s.modulate = look[part]
 		_body.add_child(s)
+	# Axe held in the right hand; only visible (and swinging) while chopping.
+	_axe = Node2D.new()
+	_axe.position = Vector2(14, 14)
+	_axe.visible = false
+	_body.add_child(_axe)
+	for part in ["handle", "head"]:
+		var a := Sprite2D.new()
+		a.texture = _axe_texture(part)
+		a.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		a.offset = Vector2(0.5, -3.5)  # pivot at the bottom of the handle
+		a.scale = Vector2(3, 3)
+		a.modulate = Color("#8a5a2b") if part == "handle" else Color("#b8c0c8")
+		_axe.add_child(a)
 	_bubble = Label.new()
 	_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_bubble.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -226,8 +277,11 @@ func _process(delta: float) -> void:
 		_walk_grace = 0.2
 	else:
 		_walk_grace = maxf(_walk_grace - delta, 0.0)
+	_axe.visible = chopping
+	if chopping:
+		_axe.rotation = -0.4 + sin(_t * 8.0) * 0.9
 	var bob := 0.0
-	if _walk_grace > 0.0:
+	if _walk_grace > 0.0 and not chopping:
 		bob = -absf(sin(_t * BOB_SPEED)) * BOB_HEIGHT
 	_body.position = Vector2(0, BODY_Y + bob)
 	if _bubble_time > 0.0:

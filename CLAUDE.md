@@ -11,3 +11,4 @@
 - Authoritative headless Godot server (`scenes/server.tscn`) deployed by zipping the repo and POSTing it to `https://publisher.deraju.com/deploy/<service>` (`Dockerfile`; see the `deploy-server` job) over WebSocket; the client connects via `wss://`.
 - `scripts/net.gd` is an autoload shared by client and server (RPC definitions). The server owns all game state; clients only send input.
 - The CI deploy of the server needs the `PUBLISH_TOKEN` repo secret; it is skipped when unset.
+- Trees are server-authoritative: the server tracks tree HP, felling, wood per player and regrowth (`scripts/server.gd`); clients only send `chop_tree(cell)` and react to `tree_hit` / `tree_felled` / `tree_grown` / `trees_sync` events. Tree positions come from a fixed seed in `scripts/world_map.gd`, so client and server must be deployed together.

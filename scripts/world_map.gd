@@ -30,11 +30,22 @@ static func is_tree(cell: Vector2i) -> bool:
 	return _tree_set.has(cell)
 
 
-## Cells that cannot be walked on (walls and trees).
+## Mark a tree as standing (true) or felled (false). Server and clients both
+## call this when told about a tree changing.
+static func set_tree_alive(cell: Vector2i, alive: bool) -> void:
+	trees()
+	if alive:
+		_tree_set[cell] = true
+	else:
+		_tree_set.erase(cell)
+
+
+## Cells that cannot be walked on (walls and standing trees).
 static func is_blocked(cell: Vector2i) -> bool:
 	return is_wall(cell) or is_tree(cell)
 
 
+## Every tree position (including felled ones). Standing trees: is_tree().
 ## Trees scattered with a fixed seed, so server and clients agree. Each tree
 ## stands alone (all 8 neighbours free, away from the map border), so trees
 ## can never wall off an area.

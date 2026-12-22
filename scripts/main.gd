@@ -15,6 +15,8 @@ var status := ""
 var targets := {}  # peer_id -> {"pos": Vector2, "name": String} from the server
 var shown := {}    # peer_id -> interpolated position being drawn
 var _chars := {}   # peer_id -> Character node
+var _tree_nodes := {}  # tree cell -> TreeSprite
+var _wood := 0
 var playing := false
 var _attempt := 0
 var _retrying := false
@@ -48,6 +50,10 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_disconnected)
 	Net.state_received.connect(_on_state)
 	Net.chat_received.connect(_on_chat)
+	Net.tree_hit_received.connect(_on_tree_hit)
+	Net.tree_felled_received.connect(_on_tree_felled)
+	Net.tree_grown_received.connect(_on_tree_grown)
+	Net.trees_synced.connect(_on_trees_synced)
 
 
 ## Follow `focus`, keeping the map in view. On an axis where the screen is
@@ -76,6 +82,49 @@ func _spawn_trees() -> void:
 		var tree := TreeSprite.new()
 		add_child(tree)
 		tree.setup(cell)
+		tree.set_felled(not WorldMap.is_tree(cell))
+		_tree_nodes[cell] = tree
+
+
+func _on_tree_hit(cell: Vector2i, _hp: int) -> void:
+	if _tree_nodes.has(cell):
+		_tree_nodes[cell].hit()
+
+
+func _on_tree_felled(cell: Vector2i) -> void:
+	WorldMap.set_tree_alive(cell, false)
+	if _tree_nodes.has(cell):
+		_tree_nodes[cell].set_felled(true, true)
+
+
+func _on_tree_grown(cell: Vector2i) -> void:
+	WorldMap.set_tree_alive(cell, true)
+	if _tree_nodes.has(cell):
+		_tree_nodes[cell].set_felled(false)
+
+
+## On joining: show exactly the trees the server says are felled.
+func _on_trees_synced(felled: Array) -> void:
+	for cell in WorldMap.trees():
+		WorldMap.set_tree_alive(cell, true)
+		_tree_nodes[cell].set_felled(false)
+	for cell in felled:
+		WorldMap.set_tree_alive(cell, false)
+		_tree_nodes[cell].set_felled(true)
+
+
+## The standing tree under a tap, if any (taps on the leaves count too).
+func _tree_at(point: Vector2) -> Variant:
+	var best: Variant = null
+	var best_y := -INF
+	for cell in _tree_nodes:
+		if not WorldMap.is_tree(cell):
+			continue
+		var node: Node2D = _tree_nodes[cell]
+		if Rect2(node.position + Vector2(-26, -68), Vector2(52, 72)).has_point(point) and node.position.y > best_y:
+			best = cell
+			best_y = node.position.y
+	return best
 
 
 func _build_welcome() -> void:
@@ -262,7 +311,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Rect2(Vector2.ZERO, WorldMap.SIZE).has_point(target):
 			_marker = target
 			_marker_time = 0.6
-			Net.move_to.rpc_id(1, target)
+			var tree: Variant = _tree_at(target)
+			if tree != null:
+				Net.chop_tree.rpc_id(1, tree)
+			else:
+				Net.move_to.rpc_id(1, target)
 
 
 func _process(delta: float) -> void:
@@ -278,11 +331,14 @@ func _process(delta: float) -> void:
 			_chars[id] = c
 		_chars[id].position = shown[id]
 		_chars[id].moving = shown[id].distance_to(pos) > 3.0
+		_chars[id].chopping = targets[id].get("chopping", false)
+		if id == my_id:
+			_wood = targets[id].get("wood", 0)
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	if playing:
-		_hud.text = "%d online - tap to move" % shown.size()
+		_hud.text = "%d online - tap to move, tap a tree to chop it - Wood: %d" % [shown.size(), _wood]
 	queue_redraw()
 
 
