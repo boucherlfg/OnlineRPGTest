@@ -4,6 +4,7 @@ extends Node2D
 const WorldMap = preload("res://scripts/world_map.gd")
 const Character = preload("res://scripts/character.gd")
 const TreeSprite = preload("res://scripts/tree.gd")
+const LogItem = preload("res://scripts/log_item.gd")
 const Ground = preload("res://scripts/ground.gd")
 
 const SIZE := 32.0
@@ -17,6 +18,7 @@ var shown := {}    # peer_id -> interpolated position being drawn
 var _chars := {}   # peer_id -> Character node
 var _tree_nodes := {}  # tree cell -> TreeSprite
 var _wood := 0
+var _log_nodes := {}  # item id -> LogItem
 var playing := false
 var _attempt := 0
 var _retrying := false
@@ -54,6 +56,9 @@ func _ready() -> void:
 	Net.tree_felled_received.connect(_on_tree_felled)
 	Net.tree_grown_received.connect(_on_tree_grown)
 	Net.trees_synced.connect(_on_trees_synced)
+	Net.item_spawned_received.connect(_on_item_spawned)
+	Net.item_removed_received.connect(_on_item_removed)
+	Net.items_synced.connect(_on_items_synced)
 
 
 ## Follow `focus`, keeping the map in view. On an axis where the screen is
@@ -111,6 +116,34 @@ func _on_trees_synced(felled: Array) -> void:
 	for cell in felled:
 		WorldMap.set_tree_alive(cell, false)
 		_tree_nodes[cell].set_felled(true)
+
+
+func _on_item_spawned(id: int, pos: Vector2) -> void:
+	if _log_nodes.has(id):
+		return
+	var item := LogItem.new()
+	add_child(item)
+	item.setup(id, pos)
+	_log_nodes[id] = item
+
+
+func _on_item_removed(id: int) -> void:
+	if _log_nodes.has(id):
+		_log_nodes[id].pick_up()
+		_log_nodes.erase(id)
+
+
+## On joining: show exactly the logs the server says are on the ground.
+func _on_items_synced(items: Dictionary) -> void:
+	_clear_logs()
+	for id in items:
+		_on_item_spawned(id, items[id])
+
+
+func _clear_logs() -> void:
+	for item in _log_nodes.values():
+		item.queue_free()
+	_log_nodes.clear()
 
 
 ## The standing tree under a tap, if any (taps on the leaves count too).
@@ -262,6 +295,7 @@ func _on_disconnected() -> void:
 	targets.clear()
 	shown.clear()
 	_clear_characters()
+	_clear_logs()
 	_welcome.show()
 	_hud.hide()
 	_chat_bar.hide()
@@ -333,7 +367,10 @@ func _process(delta: float) -> void:
 		_chars[id].moving = shown[id].distance_to(pos) > 3.0
 		_chars[id].chopping = targets[id].get("chopping", false)
 		if id == my_id:
-			_wood = targets[id].get("wood", 0)
+			var wood: int = targets[id].get("wood", 0)
+			if wood > _wood:
+				_chars[id].popup("+%d wood" % (wood - _wood))
+			_wood = wood
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)

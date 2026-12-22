@@ -12,12 +12,17 @@ const SEND_EVERY_N_TICKS := 3  # 60 physics ticks/s -> 20 snapshots/s
 const TREE_HP := 3             # axe hits to fell a tree
 const CHOP_INTERVAL := 0.9     # seconds per hit
 const REGROW_TIME := 45.0      # seconds until a felled tree regrows
+const LOGS_PER_TREE := 2
+const PICKUP_RADIUS := 26.0
+const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
 
 # peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
 # null), "chop_timer", "chopping", "wood"}
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
 var _regrow := {}   # felled tree cell -> seconds until it regrows
+var _items := {}    # log id -> {"pos": Vector2, "age": float}
+var _next_item_id := 1
 var _astar: AStarGrid2D
 var _tick := 0
 
@@ -62,6 +67,10 @@ func _on_join(id: int, player_name: String) -> void:
 		"wood": 0,
 	}
 	Net.trees_sync.rpc_id(id, _regrow.keys())
+	var logs := {}
+	for item_id in _items:
+		logs[item_id] = _items[item_id]["pos"]
+	Net.items_sync.rpc_id(id, logs)
 	print("Player joined: ", player_name, " (", players.size(), " online)")
 
 
@@ -147,6 +156,7 @@ func _physics_process(delta: float) -> void:
 		_advance(players[id], SPEED * delta)
 		_update_chopping(id, delta)
 	_update_regrowth(delta)
+	_update_items(delta)
 	_tick += 1
 	if _tick % SEND_EVERY_N_TICKS == 0 and not players.is_empty():
 		var state := {}
@@ -200,15 +210,15 @@ func _hit_tree(id: int, tree: Vector2i) -> void:
 		if _broadcast_possible():
 			Net.tree_hit.rpc(tree, hp)
 		return
-	# Felled: it stops blocking movement, the chopper gets wood, it regrows later.
+	# Felled: it stops blocking movement, drops logs, and regrows later.
 	_tree_hp.erase(tree)
 	_regrow[tree] = REGROW_TIME
 	WorldMap.set_tree_alive(tree, false)
 	_astar.set_point_solid(tree, false)
-	players[id]["wood"] += 1
-	print(players[id]["name"], " felled a tree (wood: ", players[id]["wood"], ")")
+	print(players[id]["name"], " felled a tree")
 	if _broadcast_possible():
 		Net.tree_felled.rpc(tree)
+	_drop_logs(tree)
 	for pid in players:  # anyone else chopping it stops
 		if players[pid]["chop_cell"] == tree:
 			_stop_chopping(players[pid])
@@ -233,3 +243,44 @@ func _update_regrowth(delta: float) -> void:
 		_astar.set_point_solid(tree, true)
 		if _broadcast_possible():
 			Net.tree_grown.rpc(tree)
+
+
+## Drop logs on free cells around a felled tree.
+func _drop_logs(tree: Vector2i) -> void:
+	var spots: Array[Vector2i] = []
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var n := tree + Vector2i(dx, dy)
+			if (dx != 0 or dy != 0) and n.x >= 0 and n.y >= 0 \
+					and n.x < WorldMap.COLS and n.y < WorldMap.ROWS \
+					and not WorldMap.is_blocked(n):
+				spots.append(n)
+	spots.shuffle()
+	for i in LOGS_PER_TREE:
+		var cell: Vector2i = spots[i] if i < spots.size() else tree
+		var pos := WorldMap.cell_center(cell) + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 10.0))
+		var item_id := _next_item_id
+		_next_item_id += 1
+		_items[item_id] = {"pos": pos, "age": 0.0}
+		if _broadcast_possible():
+			Net.item_spawned.rpc(item_id, pos)
+
+
+## Players pick logs up by walking over them; unclaimed logs expire.
+func _update_items(delta: float) -> void:
+	for item_id in _items.keys():
+		var item: Dictionary = _items[item_id]
+		item["age"] += delta
+		var taken_by := -1
+		for pid in players:
+			if players[pid]["pos"].distance_to(item["pos"]) <= PICKUP_RADIUS:
+				taken_by = pid
+				break
+		if taken_by != -1:
+			players[taken_by]["wood"] += 1
+			print(players[taken_by]["name"], " picked up a log (wood: ", players[taken_by]["wood"], ")")
+		elif item["age"] < LOG_LIFETIME:
+			continue
+		_items.erase(item_id)
+		if _broadcast_possible():
+			Net.item_removed.rpc(item_id)

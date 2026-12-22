@@ -14,6 +14,9 @@ signal tree_hit_received(cell: Vector2i, hp: int)
 signal tree_felled_received(cell: Vector2i)
 signal tree_grown_received(cell: Vector2i)
 signal trees_synced(felled: Array)
+signal item_spawned_received(id: int, pos: Vector2)
+signal item_removed_received(id: int)
+signal items_synced(items: Dictionary)
 signal state_received(state: Dictionary)
 signal chat_received(peer_id: int, text: String)
 
@@ -100,3 +103,20 @@ func tree_grown(cell: Vector2i) -> void:
 @rpc("authority", "call_remote", "reliable")
 func trees_sync(felled: Array) -> void:
 	trees_synced.emit(felled)
+
+
+## Server -> clients: a log appeared on the ground / was picked up or expired.
+@rpc("authority", "call_remote", "reliable")
+func item_spawned(id: int, pos: Vector2) -> void:
+	item_spawned_received.emit(id, pos)
+
+
+@rpc("authority", "call_remote", "reliable")
+func item_removed(id: int) -> void:
+	item_removed_received.emit(id)
+
+
+## Server -> one joining client: all logs currently on the ground {id: pos}.
+@rpc("authority", "call_remote", "reliable")
+func items_sync(items: Dictionary) -> void:
+	items_synced.emit(items)

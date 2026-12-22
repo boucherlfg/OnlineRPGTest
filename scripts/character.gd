@@ -255,6 +255,25 @@ func setup(id: int, display_name: String) -> void:
 	add_child(_bubble)
 
 
+## Floating text that rises and fades, e.g. "+1 wood".
+func popup(text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.z_index = 20
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color("#ffe27a"))
+	l.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.02))
+	l.add_theme_constant_override("outline_size", 6)
+	l.position = Vector2(-30, TOP - 36)
+	add_child(l)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(l, "position:y", l.position.y - 40.0, 1.0)
+	tw.tween_property(l, "modulate:a", 0.0, 1.0).set_delay(0.4)
+	tw.chain().tween_callback(l.queue_free)
+
+
 ## Show a chat bubble above the character for a few seconds.
 func say(text: String) -> void:
 	var font := ThemeDB.fallback_font

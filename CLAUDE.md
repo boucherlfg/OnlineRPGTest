@@ -12,3 +12,4 @@
 - `scripts/net.gd` is an autoload shared by client and server (RPC definitions). The server owns all game state; clients only send input.
 - The CI deploy of the server needs the `PUBLISH_TOKEN` repo secret; it is skipped when unset.
 - Trees are server-authoritative: the server tracks tree HP, felling, wood per player and regrowth (`scripts/server.gd`); clients only send `chop_tree(cell)` and react to `tree_hit` / `tree_felled` / `tree_grown` / `trees_sync` events. Tree positions come from a fixed seed in `scripts/world_map.gd`, so client and server must be deployed together.
+- Felled trees drop logs on nearby free cells (server-owned `_items` in `scripts/server.gd`; clients get `item_spawned` / `item_removed` / `items_sync`). Players pick logs up by walking over them (+1 wood each); unclaimed logs expire after 2 minutes.
