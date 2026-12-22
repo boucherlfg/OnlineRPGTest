@@ -31,12 +31,8 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color(0.08, 0.09, 0.1))
 	_camera = Camera2D.new()
 	_camera.position_smoothing_enabled = true
-	# A little padding past the map edge so heads, names and chat bubbles of
-	# players standing at the border stay visible.
-	_camera.limit_left = -40
-	_camera.limit_top = -140
-	_camera.limit_right = int(WorldMap.SIZE.x) + 40
-	_camera.limit_bottom = int(WorldMap.SIZE.y) + 40
+	# Camera limits are handled manually in _update_camera(): built-in limits
+	# pin the map to one side when the screen is wider than the map.
 	_camera.position = WorldMap.SIZE / 2.0
 	add_child(_camera)
 	_spawn_trees()
@@ -46,6 +42,27 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_disconnected)
 	Net.state_received.connect(_on_state)
 	Net.chat_received.connect(_on_chat)
+
+
+## Follow `focus`, keeping the map in view. On an axis where the screen is
+## larger than the map the map is centred instead.
+func _update_camera(focus: Vector2) -> void:
+	var vp := get_viewport_rect().size
+	var zoom := 1.0
+	if vp.x > vp.y:  # landscape (desktop): zoom in so characters aren't tiny
+		zoom = clampf(vp.y / 800.0, 1.0, 2.0)
+	_camera.zoom = Vector2(zoom, zoom)
+	var half := vp / zoom / 2.0
+	# Padding past the map edge keeps heads, names and bubbles at the border visible.
+	var lo := Vector2(-40.0, -140.0) + half
+	var hi := WorldMap.SIZE + Vector2(40.0, 40.0) - half
+	var pos := focus
+	for axis in 2:
+		if lo[axis] > hi[axis]:
+			pos[axis] = (lo[axis] + hi[axis]) / 2.0
+		else:
+			pos[axis] = clampf(pos[axis], lo[axis], hi[axis])
+	_camera.position = pos
 
 
 func _spawn_trees() -> void:
@@ -108,12 +125,13 @@ func _build_welcome() -> void:
 	layer.add_child(_hud)
 
 	_chat_bar = HBoxContainer.new()
-	_chat_bar.anchor_left = 0.0
-	_chat_bar.anchor_right = 1.0
+	# Centred and at most phone-width, so it doesn't stretch across a desktop window.
+	_chat_bar.anchor_left = 0.5
+	_chat_bar.anchor_right = 0.5
 	_chat_bar.anchor_top = 1.0
 	_chat_bar.anchor_bottom = 1.0
-	_chat_bar.offset_left = 16
-	_chat_bar.offset_right = -16
+	_chat_bar.offset_left = -344
+	_chat_bar.offset_right = 344
 	_chat_bar.offset_top = -96
 	_chat_bar.offset_bottom = -16
 	_chat_bar.add_theme_constant_override("separation", 10)
@@ -237,8 +255,7 @@ func _process(delta: float) -> void:
 		_chars[id].moving = shown[id].distance_to(pos) > 3.0
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
-	if shown.has(me):
-		_camera.position = shown[me]
+	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	if playing:
 		_hud.text = "%d online - tap to move" % shown.size()
 	queue_redraw()
