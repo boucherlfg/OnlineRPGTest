@@ -7,12 +7,16 @@ const TreeSprite = preload("res://scripts/tree.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
+const MAX_ATTEMPTS := 4  # connection tries (the server restarts on each deploy)
+const RETRY_DELAY := 3.0
 
 var status := ""
 var targets := {}  # peer_id -> {"pos": Vector2, "name": String} from the server
 var shown := {}    # peer_id -> interpolated position being drawn
 var _chars := {}   # peer_id -> Character node
 var playing := false
+var _attempt := 0
+var _retrying := false
 var _marker := Vector2.INF
 var _marker_time := 0.0
 
@@ -81,6 +85,10 @@ func _build_welcome() -> void:
 
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(560, 0)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.09, 0.1, 0.11, 0.98)
+	panel_style.set_corner_radius_all(14)
+	panel.add_theme_stylebox_override("panel", panel_style)
 	_welcome.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -158,7 +166,14 @@ func _on_play() -> void:
 		return
 	_play_button.disabled = true
 	_name_edit.editable = false
-	_status_label.text = "Connecting..."
+	_attempt = 0
+	_try_connect()
+
+
+func _try_connect() -> void:
+	_retrying = false
+	_attempt += 1
+	_status_label.text = "Connecting..." if _attempt == 1 else "Connecting (try %d/%d)..." % [_attempt, MAX_ATTEMPTS]
 	var peer := WebSocketMultiplayerPeer.new()
 	var err := peer.create_client(Net.server_url())
 	if err != OK:
@@ -176,8 +191,16 @@ func _on_connected() -> void:
 
 
 func _on_failed() -> void:
+	if _retrying:
+		return
 	multiplayer.multiplayer_peer = null
-	_status_label.text = "Could not connect to the server. Try again."
+	if _attempt < MAX_ATTEMPTS:
+		_retrying = true
+		_status_label.text = "Server not ready, retrying (%d/%d)..." % [_attempt, MAX_ATTEMPTS]
+		await get_tree().create_timer(RETRY_DELAY).timeout
+		_try_connect()
+		return
+	_status_label.text = "Could not connect to the server (%s). Try again." % Net.server_url()
 	_play_button.disabled = false
 	_name_edit.editable = true
 
