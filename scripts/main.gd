@@ -4,6 +4,7 @@ extends Node2D
 const WorldMap = preload("res://scripts/world_map.gd")
 const Character = preload("res://scripts/character.gd")
 const TreeSprite = preload("res://scripts/tree.gd")
+const Ground = preload("res://scripts/ground.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
@@ -39,6 +40,7 @@ func _ready() -> void:
 	# pin the map to one side when the screen is wider than the map.
 	_camera.position = WorldMap.SIZE / 2.0
 	add_child(_camera)
+	add_child(Ground.new())
 	_spawn_trees()
 	_build_welcome()
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -285,7 +287,6 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, WorldMap.SIZE), Color(0.16, 0.2, 0.17))
 	for r in WorldMap.WALLS:
 		draw_rect(Rect2(Vector2(r.position * WorldMap.CELL), Vector2(r.size * WorldMap.CELL)), Color(0.35, 0.3, 0.28))
 	if not playing:
