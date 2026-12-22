@@ -2,11 +2,12 @@ extends RefCounted
 ## Shared item definitions, used by the server (stacking rules) and clients
 ## (icons, names).
 
-const LogItem = preload("res://scripts/log_item.gd")
+const GroundItem = preload("res://scripts/ground_item.gd")
 
 const SLOTS := 10
 const ITEMS := {
 	"log": {"name": "Log", "max_stack": 20},
+	"branch": {"name": "Branch", "max_stack": 20},
 }
 
 
@@ -19,10 +20,7 @@ static func display_name(item: String) -> String:
 
 
 static func icon(item: String) -> Texture2D:
-	match item:
-		"log":
-			return LogItem.icon_texture()
-	return null
+	return GroundItem.icon_texture(item) if ITEMS.has(item) else null
 
 
 ## Move/merge/swap the stack in slot `from` onto slot `to`, in place. Shared

@@ -1,0 +1,144 @@
+extends Node2D
+## An item pile lying on the ground (logs, branches...). Pixel art, with a
+## little bounce when it lands and a count label for piles. Purely visual: the
+## server owns pickup. Also builds the matching inventory icons.
+
+const PIXEL := 3.0
+
+const BARK := Color("#6b4a2b")
+const WOOD := Color("#d2a96a")
+const TWIG := Color("#7d5a35")
+const LEAF := Color("#4f9a45")
+
+# Per item: pixel size and colour layers (drawn back to front).
+const ART := {
+	"log": {
+		"size": Vector2i(10, 5),
+		"layers": [
+			{"color": BARK, "mask": [
+				".########.",
+				"##########",
+				"##########",
+				"##########",
+				".########.",
+			]},
+			{"color": WOOD, "mask": [
+				"..........",
+				"##........",
+				"##........",
+				"##........",
+				"..........",
+			]},
+		],
+	},
+	"branch": {
+		"size": Vector2i(12, 8),
+		"layers": [
+			{"color": TWIG, "mask": [
+				"............",
+				"...#....#...",
+				"...#....#...",
+				"############",
+				".###########",
+				"......#.....",
+				"......#.....",
+				"............",
+			]},
+			{"color": LEAF, "mask": [
+				"..###..###..",
+				"............",
+				"............",
+				"............",
+				"............",
+				"............",
+				"............",
+				".....###....",
+			]},
+		],
+	},
+}
+
+static var _textures := {}
+
+var _vis: Node2D
+var _count_label: Label
+
+
+## One texture per colour layer of an item (cached).
+static func _layer_texture(item: String, layer: int) -> ImageTexture:
+	var key := "%s_%d" % [item, layer]
+	if not _textures.has(key):
+		var size: Vector2i = ART[item]["size"]
+		var rows: Array = ART[item]["layers"][layer]["mask"]
+		var img := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+		for y in size.y:
+			for x in size.x:
+				if rows[y][x] == "#":
+					img.set_pixel(x, y, Color.WHITE)
+		_textures[key] = ImageTexture.create_from_image(img)
+	return _textures[key]
+
+
+## Composite, pre-coloured icon for inventory slots.
+static func icon_texture(item: String) -> ImageTexture:
+	var key := "icon_" + item
+	if not _textures.has(key):
+		var size: Vector2i = ART[item]["size"]
+		var img := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+		for layer in ART[item]["layers"]:
+			var rows: Array = layer["mask"]
+			for y in size.y:
+				for x in size.x:
+					if rows[y][x] == "#":
+						img.set_pixel(x, y, layer["color"])
+		_textures[key] = ImageTexture.create_from_image(img)
+	return _textures[key]
+
+
+func setup(id: int, item: String, count: int, pos: Vector2) -> void:
+	position = pos
+	rotation = (float((id * 7919) % 100) / 100.0 - 0.5) * 0.9  # a little variety
+	_vis = Node2D.new()
+	add_child(_vis)
+	var layers: Array = ART[item]["layers"]
+	for i in layers.size():
+		var s := Sprite2D.new()
+		s.texture = _layer_texture(item, i)
+		s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		s.scale = Vector2(PIXEL, PIXEL)
+		s.modulate = layers[i]["color"]
+		_vis.add_child(s)
+	_count_label = Label.new()
+	_count_label.position = Vector2(-20, 2)
+	_count_label.size = Vector2(40, 22)
+	_count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_count_label.add_theme_font_size_override("font_size", 18)
+	_count_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_count_label.add_theme_constant_override("outline_size", 5)
+	add_child(_count_label)
+	set_count(count)
+	# Drop in with a bounce.
+	_vis.position.y = -26.0
+	var tw := create_tween()
+	tw.tween_property(_vis, "position:y", 0.0, 0.45).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+
+
+## Piles of more than one show how many there are.
+func set_count(count: int) -> void:
+	_count_label.text = "x%d" % count
+	_count_label.visible = count > 1
+	_vis.scale = Vector2.ONE * (1.0 if count < 5 else 1.25)  # bigger pile = bigger items
+
+
+func pick_up() -> void:
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(_vis, "position:y", -14.0, 0.15)
+	tw.tween_property(self, "modulate:a", 0.0, 0.15)
+	tw.chain().tween_callback(queue_free)
+
+
+func _draw() -> void:
+	draw_set_transform(Vector2(0, 7), 0.0, Vector2(1.0, 0.4))
+	draw_circle(Vector2.ZERO, 14.0, Color(0, 0, 0, 0.22))

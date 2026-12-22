@@ -4,7 +4,7 @@ extends Node2D
 const WorldMap = preload("res://scripts/world_map.gd")
 const Character = preload("res://scripts/character.gd")
 const TreeSprite = preload("res://scripts/tree.gd")
-const LogItem = preload("res://scripts/log_item.gd")
+const GroundItem = preload("res://scripts/ground_item.gd")
 const Items = preload("res://scripts/items.gd")
 const InventorySlot = preload("res://scripts/inventory_slot.gd")
 const Ground = preload("res://scripts/ground.gd")
@@ -28,7 +28,7 @@ var _pointer := Vector2.ZERO  # last mouse/touch position, in screen (viewport) 
 var _sel_label: Label
 var _slots: Array[InventorySlot] = []
 var _inventory: Array = []  # last known inventory (server copy + local prediction)
-var _log_nodes := {}  # item id -> LogItem
+var _log_nodes := {}  # item id -> GroundItem
 var playing := false
 var _attempt := 0
 var _retrying := false
@@ -130,12 +130,12 @@ func _on_trees_synced(felled: Array) -> void:
 		_tree_nodes[cell].set_felled(true)
 
 
-func _on_item_spawned(id: int, _item: String, count: int, pos: Vector2) -> void:
+func _on_item_spawned(id: int, item: String, count: int, pos: Vector2) -> void:
 	if _log_nodes.has(id):
 		return
-	var pile := LogItem.new()
+	var pile := GroundItem.new()
 	add_child(pile)
-	pile.setup(id, count, pos)
+	pile.setup(id, item, count, pos)
 	_log_nodes[id] = pile
 
 

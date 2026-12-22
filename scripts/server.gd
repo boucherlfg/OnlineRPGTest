@@ -16,6 +16,11 @@ const REGROW_TIME := 45.0      # seconds until a felled tree regrows
 const LOGS_PER_TREE := 2
 const PICKUP_RADIUS := 26.0
 const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
+const BRANCH_INTERVAL_MIN := 60.0   # a standing tree sheds a branch every 60-180 s
+const BRANCH_INTERVAL_MAX := 180.0
+const BRANCH_RADIUS_MIN := 48.0     # lands this far from the trunk...
+const BRANCH_RADIUS_MAX := 100.0    # ...and no farther
+const MAX_GROUND_BRANCHES := 40     # cap so the forest floor can't fill up
 const DROP_MIN_DISTANCE := 56.0  # dropped items land this far from you (not on your feet)...
 const DROP_MAX_DISTANCE := 96.0  # ...and no farther than this
 const DROPPER_PICKUP_DELAY := 1.5  # seconds before you can pick your own drop back up
@@ -26,6 +31,7 @@ const DROPPER_PICKUP_DELAY := 1.5  # seconds before you can pick your own drop b
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
 var _regrow := {}   # felled tree cell -> seconds until it regrows
+var _branch_timer := {}  # standing tree cell -> seconds until it sheds a branch
 var _items := {}    # ground item id -> {"item", "count", "pos", "age", "dropper"}
 var _next_item_id := 1
 var _astar: AStarGrid2D
@@ -36,6 +42,7 @@ func _ready() -> void:
 	_astar = WorldMap.make_astar()
 	for cell in WorldMap.trees():
 		_tree_hp[cell] = TREE_HP
+		_branch_timer[cell] = randf_range(BRANCH_INTERVAL_MIN * 0.3, BRANCH_INTERVAL_MAX)  # staggered
 	var peer := WebSocketMultiplayerPeer.new()
 	var err := peer.create_server(Net.server_port())
 	if err != OK:
@@ -197,6 +204,7 @@ func _physics_process(delta: float) -> void:
 		_update_chopping(id, delta)
 	_update_regrowth(delta)
 	_update_items(delta)
+	_update_branches(delta)
 	_tick += 1
 	if _tick % SEND_EVERY_N_TICKS == 0 and not players.is_empty():
 		var state := {}
@@ -279,6 +287,7 @@ func _update_regrowth(delta: float) -> void:
 			continue
 		_regrow.erase(tree)
 		_tree_hp[tree] = TREE_HP
+		_branch_timer[tree] = randf_range(BRANCH_INTERVAL_MIN, BRANCH_INTERVAL_MAX)
 		WorldMap.set_tree_alive(tree, true)
 		_astar.set_point_solid(tree, true)
 		if _broadcast_possible():
@@ -300,6 +309,35 @@ func _drop_logs(tree: Vector2i) -> void:
 		var cell: Vector2i = spots[i] if i < spots.size() else tree
 		var pos := WorldMap.cell_center(cell) + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 10.0))
 		_spawn_item("log", 1, pos, -1)
+
+
+## Standing trees drop a branch on the ground around them every now and then.
+func _update_branches(delta: float) -> void:
+	for tree in _tree_hp.keys():  # standing trees only
+		_branch_timer[tree] -= delta
+		if _branch_timer[tree] <= 0.0:
+			_branch_timer[tree] = randf_range(BRANCH_INTERVAL_MIN, BRANCH_INTERVAL_MAX)
+			_shed_branch(tree)
+
+
+func _shed_branch(tree: Vector2i) -> void:
+	var on_ground := 0
+	for item_id in _items:
+		if _items[item_id]["item"] == "branch":
+			on_ground += 1
+	if on_ground >= MAX_GROUND_BRANCHES:
+		return
+	var origin := WorldMap.cell_center(tree)
+	for attempt in 8:  # find a free spot in the ring around the trunk
+		var pos := origin + Vector2.from_angle(randf() * TAU) * randf_range(BRANCH_RADIUS_MIN, BRANCH_RADIUS_MAX)
+		if pos.x < 8.0 or pos.y < 8.0 or pos.x > WorldMap.SIZE.x - 8.0 or pos.y > WorldMap.SIZE.y - 8.0:
+			continue
+		if WorldMap.is_blocked(WorldMap.world_to_cell(pos)):
+			continue  # don't land inside another tree
+		if _broadcast_possible():
+			Net.tree_hit.rpc(tree, _tree_hp[tree])  # the tree shakes as the branch falls
+		_spawn_item("branch", 1, pos, -1)
+		return
 
 
 ## Put an item pile on the ground. `dropper` (a peer id, or -1) can't pick it
