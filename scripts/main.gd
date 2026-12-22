@@ -3,6 +3,7 @@ extends Node2D
 
 const WorldMap = preload("res://scripts/world_map.gd")
 const Character = preload("res://scripts/character.gd")
+const TreeSprite = preload("res://scripts/tree.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
@@ -38,12 +39,20 @@ func _ready() -> void:
 	_camera.limit_bottom = int(WorldMap.SIZE.y) + 40
 	_camera.position = WorldMap.SIZE / 2.0
 	add_child(_camera)
+	_spawn_trees()
 	_build_welcome()
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
 	multiplayer.server_disconnected.connect(_on_disconnected)
 	Net.state_received.connect(_on_state)
 	Net.chat_received.connect(_on_chat)
+
+
+func _spawn_trees() -> void:
+	for cell in WorldMap.trees():
+		var tree := TreeSprite.new()
+		add_child(tree)
+		tree.setup(cell)
 
 
 func _build_welcome() -> void:

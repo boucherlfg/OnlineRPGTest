@@ -21,11 +21,52 @@ const WALLS := [
 ]
 
 
+const TREE_COUNT := 48
+const TREE_SEED := 20261222
+
+static var _trees: Array[Vector2i] = []
+static var _tree_set := {}
+
+
 static func is_wall(cell: Vector2i) -> bool:
 	for r in WALLS:
 		if r.has_point(cell):
 			return true
 	return false
+
+
+static func is_tree(cell: Vector2i) -> bool:
+	trees()
+	return _tree_set.has(cell)
+
+
+## Cells that cannot be walked on (walls and trees).
+static func is_blocked(cell: Vector2i) -> bool:
+	return is_wall(cell) or is_tree(cell)
+
+
+## Trees scattered with a fixed seed, so server and clients agree. Each tree
+## stands alone (all 8 neighbours free, away from the map border), so trees
+## can never wall off an area.
+static func trees() -> Array[Vector2i]:
+	if not _trees.is_empty():
+		return _trees
+	var rng := RandomNumberGenerator.new()
+	rng.seed = TREE_SEED
+	var attempts := 0
+	while _trees.size() < TREE_COUNT and attempts < 5000:
+		attempts += 1
+		var c := Vector2i(rng.randi_range(1, COLS - 2), rng.randi_range(1, ROWS - 2))
+		var ok := true
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				var n := c + Vector2i(dx, dy)
+				if is_wall(n) or _tree_set.has(n):
+					ok = false
+		if ok:
+			_trees.append(c)
+			_tree_set[c] = true
+	return _trees
 
 
 static func make_astar() -> AStarGrid2D:
@@ -37,7 +78,7 @@ static func make_astar() -> AStarGrid2D:
 	grid.update()
 	for x in COLS:
 		for y in ROWS:
-			if is_wall(Vector2i(x, y)):
+			if is_blocked(Vector2i(x, y)):
 				grid.set_point_solid(Vector2i(x, y), true)
 	return grid
 
@@ -52,16 +93,16 @@ static func cell_center(cell: Vector2i) -> Vector2:
 	return (Vector2(cell) + Vector2(0.5, 0.5)) * CELL
 
 
-## Closest non-wall cell to `cell` (the cell itself if it is open).
+## Closest walkable cell to `cell` (the cell itself if it is open).
 static func nearest_open(cell: Vector2i) -> Vector2i:
-	if not is_wall(cell):
+	if not is_blocked(cell):
 		return cell
 	var best := cell
 	var best_d := INF
 	for x in COLS:
 		for y in ROWS:
 			var c := Vector2i(x, y)
-			if is_wall(c):
+			if is_blocked(c):
 				continue
 			var d := Vector2(c - cell).length_squared()
 			if d < best_d:

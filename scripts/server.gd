@@ -82,7 +82,7 @@ func _on_chat(id: int, text: String) -> void:
 func _random_open_cell() -> Vector2i:
 	while true:
 		var c := Vector2i(randi_range(0, WorldMap.COLS - 1), randi_range(0, WorldMap.ROWS - 1))
-		if not WorldMap.is_wall(c):
+		if not WorldMap.is_blocked(c):
 			return c
 	return Vector2i.ZERO
 
