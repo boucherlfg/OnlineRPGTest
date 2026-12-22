@@ -6,6 +6,7 @@ const Character = preload("res://scripts/character.gd")
 const TreeSprite = preload("res://scripts/tree.gd")
 const LogItem = preload("res://scripts/log_item.gd")
 const Items = preload("res://scripts/items.gd")
+const InventorySlot = preload("res://scripts/inventory_slot.gd")
 const Ground = preload("res://scripts/ground.gd")
 
 const SIZE := 32.0
@@ -22,6 +23,11 @@ var _item_totals := {}  # item name -> how many the player carries (for +N popup
 var _slot_icons: Array[TextureRect] = []
 var _slot_counts: Array[Label] = []
 var _inv_bar: HBoxContainer
+var _selected_slot := 0
+var _pointer := Vector2.ZERO  # last mouse/touch position, in screen (viewport) coordinates
+var _sel_label: Label
+var _slots: Array[InventorySlot] = []
+var _inventory: Array = []  # last known inventory (server copy + local prediction)
 var _log_nodes := {}  # item id -> LogItem
 var playing := false
 var _attempt := 0
@@ -63,6 +69,7 @@ func _ready() -> void:
 	Net.item_spawned_received.connect(_on_item_spawned)
 	Net.item_removed_received.connect(_on_item_removed)
 	Net.items_synced.connect(_on_items_synced)
+	Net.item_updated_received.connect(_on_item_updated)
 	Net.inventory_received.connect(_on_inventory)
 
 
@@ -123,13 +130,18 @@ func _on_trees_synced(felled: Array) -> void:
 		_tree_nodes[cell].set_felled(true)
 
 
-func _on_item_spawned(id: int, pos: Vector2) -> void:
+func _on_item_spawned(id: int, _item: String, count: int, pos: Vector2) -> void:
 	if _log_nodes.has(id):
 		return
-	var item := LogItem.new()
-	add_child(item)
-	item.setup(id, pos)
-	_log_nodes[id] = item
+	var pile := LogItem.new()
+	add_child(pile)
+	pile.setup(id, count, pos)
+	_log_nodes[id] = pile
+
+
+func _on_item_updated(id: int, count: int) -> void:
+	if _log_nodes.has(id):
+		_log_nodes[id].set_count(count)
 
 
 func _on_item_removed(id: int) -> void:
@@ -142,7 +154,8 @@ func _on_item_removed(id: int) -> void:
 func _on_items_synced(items: Dictionary) -> void:
 	_clear_logs()
 	for id in items:
-		_on_item_spawned(id, items[id])
+		var it: Dictionary = items[id]
+		_on_item_spawned(id, it["item"], it["count"], it["pos"])
 
 
 func _clear_logs() -> void:
@@ -251,31 +264,54 @@ func _build_welcome() -> void:
 	_name_edit.grab_focus()
 
 
-## 10-slot inventory bar, bottom-left, directly above the chat bar.
+## 10-slot inventory bar, bottom-right (see _layout_inventory for placement).
 func _build_inventory(layer: CanvasLayer) -> void:
 	const SLOT := 64
 	const GAP := 4
 	_inv_bar = HBoxContainer.new()
-	_inv_bar.anchor_left = 0.0
-	_inv_bar.anchor_right = 0.0
+	_inv_bar.anchor_left = 1.0
+	_inv_bar.anchor_right = 1.0
 	_inv_bar.anchor_top = 1.0
 	_inv_bar.anchor_bottom = 1.0
-	_inv_bar.offset_left = 16
-	_inv_bar.offset_right = 16 + Items.SLOTS * SLOT + (Items.SLOTS - 1) * GAP
-	_inv_bar.offset_top = -(96 + 8 + SLOT)
-	_inv_bar.offset_bottom = -(96 + 8)
+	_inv_bar.offset_left = -16 - (Items.SLOTS * SLOT + (Items.SLOTS - 1) * GAP)
+	_inv_bar.offset_right = -16
 	_inv_bar.add_theme_constant_override("separation", GAP)
 	_inv_bar.hide()
 	layer.add_child(_inv_bar)
+	get_viewport().size_changed.connect(_layout_inventory)
+	_layout_inventory()
+	_sel_label = Label.new()  # names the selected item, right above the bar
+	_sel_label.anchor_left = 1.0
+	_sel_label.anchor_right = 1.0
+	_sel_label.anchor_top = 1.0
+	_sel_label.anchor_bottom = 1.0
+	_sel_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_sel_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sel_label.add_theme_font_size_override("font_size", 22)
+	_sel_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_sel_label.add_theme_constant_override("outline_size", 6)
+	_sel_label.hide()
+	layer.add_child(_sel_label)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.08, 0.09, 0.1, 0.82)
 	style.border_color = Color(0.55, 0.5, 0.42, 0.9)
 	style.set_border_width_all(2)
 	style.set_corner_radius_all(6)
+	var selected_style: StyleBoxFlat = style.duplicate()
+	selected_style.border_color = Color("#ffd24a")
+	selected_style.set_border_width_all(4)
+	selected_style.bg_color = Color(0.2, 0.17, 0.08, 0.9)
 	for i in Items.SLOTS:
-		var slot := Panel.new()
+		var slot := InventorySlot.new()
+		slot.index = i
+		slot.normal_style = style
+		slot.selected_style = selected_style
+		slot.moved.connect(_on_slot_dragged)
+		slot.selected.connect(_select_slot)
+		slot.dropped_outside.connect(_on_slot_dropped_outside)
 		slot.custom_minimum_size = Vector2(SLOT, SLOT)
 		slot.add_theme_stylebox_override("panel", style)
+		_slots.append(slot)
 		_inv_bar.add_child(slot)
 		var icon := TextureRect.new()
 		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -302,33 +338,105 @@ func _build_inventory(layer: CanvasLayer) -> void:
 		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		count.hide()
 		slot.add_child(count)
+		var key := Label.new()  # the number key that selects this slot (1-9, then 0)
+		key.text = str((i + 1) % 10)
+		key.position = Vector2(6, 2)
+		key.add_theme_font_size_override("font_size", 16)
+		key.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+		key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot.add_child(key)
+		slot.icon = icon
 		_slot_icons.append(icon)
 		_slot_counts.append(count)
 
 
-## The server sent this player's inventory: refresh the slots, and show a
-## "+N Item" popup for anything gained.
+## On a wide screen the bar sits in the bottom-right corner next to the chat
+## bar (bottom-left); on a narrow one (phones) it sits just above the chat bar.
+func _layout_inventory() -> void:
+	if _inv_bar == null:
+		return
+	const SLOT := 64
+	var chat_bar_height := 96
+	var needed := 16 + 688 + 10 + (Items.SLOTS * SLOT + (Items.SLOTS - 1) * 4) + 16
+	var bottom := -16 if get_viewport_rect().size.x >= needed else -(chat_bar_height + 8)
+	_inv_bar.offset_bottom = bottom
+	_inv_bar.offset_top = bottom - SLOT
+	if _sel_label != null:
+		_sel_label.offset_right = -16
+		_sel_label.offset_left = -400
+		_sel_label.offset_bottom = bottom - SLOT - 4
+		_sel_label.offset_top = bottom - SLOT - 32
+
+
+## The server sent this player's inventory: store it, refresh the slots, and
+## show a "+N Item" popup for anything gained.
 func _on_inventory(slots: Array) -> void:
+	_inventory = slots.duplicate(true)
+	_refresh_slots()
 	var totals := {}
-	for i in Items.SLOTS:
-		var slot = slots[i] if i < slots.size() else null
-		if slot == null:
-			_slot_icons[i].hide()
-			_slot_counts[i].hide()
-			continue
-		var item: String = slot["item"]
-		var count: int = slot["count"]
-		totals[item] = totals.get(item, 0) + count
-		_slot_icons[i].texture = Items.icon(item)
-		_slot_icons[i].show()
-		_slot_counts[i].text = str(count)
-		_slot_counts[i].visible = count > 1
+	for slot in _inventory:
+		if slot != null:
+			totals[slot["item"]] = totals.get(slot["item"], 0) + slot["count"]
 	var my_id := multiplayer.get_unique_id()
 	for item in totals:
 		var gained: int = totals[item] - _item_totals.get(item, 0)
 		if gained > 0 and _chars.has(my_id):
 			_chars[my_id].popup("+%d %s" % [gained, Items.display_name(item)])
 	_item_totals = totals
+
+
+func _refresh_slots() -> void:
+	_update_selection()
+	for i in Items.SLOTS:
+		var slot = _inventory[i] if i < _inventory.size() else null
+		if slot == null:
+			_slot_icons[i].hide()
+			_slot_counts[i].hide()
+			continue
+		_slot_icons[i].texture = Items.icon(slot["item"])
+		_slot_icons[i].show()
+		_slot_counts[i].text = str(slot["count"])
+		_slot_counts[i].visible = slot["count"] > 1
+
+
+## Highlight a slot (click or number key). Selection is local to the client.
+func _select_slot(index: int) -> void:
+	_selected_slot = clampi(index, 0, Items.SLOTS - 1)
+	_update_selection()
+
+
+func _update_selection() -> void:
+	for i in _slots.size():
+		_slots[i].set_selected(i == _selected_slot)
+	var slot = _inventory[_selected_slot] if _selected_slot < _inventory.size() else null
+	_sel_label.visible = slot != null and playing
+	if slot != null:
+		var count: int = slot["count"]
+		_sel_label.text = Items.display_name(slot["item"]) + (" x%d" % count if count > 1 else "")
+
+
+## A stack was dragged out of the bar. Released over the map, it is dropped on
+## the floor; released over other UI (chat bar...) or outside the game, nothing happens.
+func _on_slot_dropped_outside(index: int) -> void:
+	var pointer := _pointer
+	if not get_viewport_rect().has_point(pointer):
+		return
+	for bar in [_inv_bar, _chat_bar]:
+		if bar.visible and bar.get_global_rect().grow(8.0).has_point(pointer):
+			return
+	if index >= _inventory.size() or _inventory[index] == null:
+		return
+	_inventory[index] = null  # predict; the server's inventory update is the final word
+	_refresh_slots()
+	Net.drop_item.rpc_id(1, index, _to_world(pointer))
+
+
+## A stack was dragged from one slot to another: apply it right away
+## (prediction) and ask the server; its reply is the final word.
+func _on_slot_dragged(from: int, to: int) -> void:
+	if Items.move_slot(_inventory, from, to):
+		_refresh_slots()
+	Net.move_slot.rpc_id(1, from, to)
 
 
 func _on_play() -> void:
@@ -419,9 +527,30 @@ func _on_chat(id: int, text: String) -> void:
 		_chars[id].say(text)
 
 
+## Track the pointer from the events themselves (also covers touches, which
+## arrive as emulated mouse events). _input runs before the GUI handles a
+## release, so a finished drag sees the up-to-date position.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_pointer = event.position
+
+
+## Screen (viewport) coordinates -> world coordinates, following the camera.
+func _to_world(screen: Vector2) -> Vector2:
+	return get_canvas_transform().affine_inverse() * screen
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not playing:
 		return
+	# 1-9 select slots 1-9, 0 selects slot 10. A focused text field (chat) takes
+	# key events first, so typing numbers there never reaches this.
+	if event is InputEventKey and event.pressed and not event.echo and not _chat_edit.has_focus():
+		var key: int = event.keycode
+		if key >= KEY_1 and key <= KEY_9:
+			_select_slot(key - KEY_1)
+		elif key == KEY_0:
+			_select_slot(9)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# Never treat taps on (or near) the chat bar as movement; the bar is
 		# padded for fat fingers and for the on-screen keyboard shifting layout.
@@ -433,7 +562,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _chat_edit.has_focus():
 			_chat_edit.release_focus()
 			return
-		var target := get_global_mouse_position()
+		var target := _to_world(event.position)
 		if Rect2(Vector2.ZERO, WorldMap.SIZE).has_point(target):
 			_marker = target
 			_marker_time = 0.6

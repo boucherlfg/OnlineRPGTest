@@ -14,10 +14,13 @@ signal tree_hit_received(cell: Vector2i, hp: int)
 signal tree_felled_received(cell: Vector2i)
 signal tree_grown_received(cell: Vector2i)
 signal trees_synced(felled: Array)
-signal item_spawned_received(id: int, pos: Vector2)
+signal item_spawned_received(id: int, item: String, count: int, pos: Vector2)
+signal item_updated_received(id: int, count: int)
 signal item_removed_received(id: int)
 signal items_synced(items: Dictionary)
 signal inventory_received(slots: Array)
+signal slot_move_requested(peer_id: int, from: int, to: int)
+signal drop_requested(peer_id: int, slot: int, target: Vector2)
 signal state_received(state: Dictionary)
 signal chat_received(peer_id: int, text: String)
 
@@ -108,8 +111,14 @@ func trees_sync(felled: Array) -> void:
 
 ## Server -> clients: a log appeared on the ground / was picked up or expired.
 @rpc("authority", "call_remote", "reliable")
-func item_spawned(id: int, pos: Vector2) -> void:
-	item_spawned_received.emit(id, pos)
+func item_spawned(id: int, item: String, count: int, pos: Vector2) -> void:
+	item_spawned_received.emit(id, item, count, pos)
+
+
+## Server -> clients: a pile on the ground changed size (partly picked up).
+@rpc("authority", "call_remote", "reliable")
+func item_updated(id: int, count: int) -> void:
+	item_updated_received.emit(id, count)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -117,7 +126,8 @@ func item_removed(id: int) -> void:
 	item_removed_received.emit(id)
 
 
-## Server -> one joining client: all logs currently on the ground {id: pos}.
+## Server -> one joining client: everything on the ground,
+## {id: {"item": String, "count": int, "pos": Vector2}}.
 @rpc("authority", "call_remote", "reliable")
 func items_sync(items: Dictionary) -> void:
 	items_synced.emit(items)
@@ -128,3 +138,20 @@ func items_sync(items: Dictionary) -> void:
 @rpc("authority", "call_remote", "reliable")
 func inventory(slots: Array) -> void:
 	inventory_received.emit(slots)
+
+
+## Client -> server: drag the stack in slot `from` onto slot `to`.
+@rpc("any_peer", "call_remote", "reliable")
+func move_slot(from: int, to: int) -> void:
+	if not multiplayer.is_server():
+		return
+	slot_move_requested.emit(multiplayer.get_remote_sender_id(), from, to)
+
+
+## Client -> server: drop the whole stack in `slot` on the floor, towards
+## `target` (a world position; the server limits how far it can land).
+@rpc("any_peer", "call_remote", "reliable")
+func drop_item(slot: int, target: Vector2) -> void:
+	if not multiplayer.is_server():
+		return
+	drop_requested.emit(multiplayer.get_remote_sender_id(), slot, target)

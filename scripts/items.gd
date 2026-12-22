@@ -23,3 +23,32 @@ static func icon(item: String) -> Texture2D:
 		"log":
 			return LogItem.icon_texture()
 	return null
+
+
+## Move/merge/swap the stack in slot `from` onto slot `to`, in place. Shared
+## by the server (authoritative) and the client (instant prediction).
+## Returns false when nothing changed.
+static func move_slot(inv: Array, from: int, to: int) -> bool:
+	if from == to or from < 0 or to < 0 or from >= inv.size() or to >= inv.size():
+		return false
+	var a = inv[from]
+	if a == null:
+		return false
+	var b = inv[to]
+	if b == null:  # move to an empty slot
+		inv[to] = a
+		inv[from] = null
+		return true
+	if b["item"] == a["item"]:  # merge as much as fits
+		var room: int = max_stack(b["item"]) - b["count"]
+		if room <= 0:
+			return false
+		var moved := mini(room, a["count"])
+		b["count"] += moved
+		a["count"] -= moved
+		if a["count"] == 0:
+			inv[from] = null
+		return true
+	inv[from] = b  # different items: swap
+	inv[to] = a
+	return true
