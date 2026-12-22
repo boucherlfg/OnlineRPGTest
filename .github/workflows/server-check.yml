@@ -1,0 +1,32 @@
+name: Server check
+
+# Manual, read-only reachability check of the deployed game server
+# (does not deploy anything).
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      HOST: onlinerpgtest-server.deraju.com
+    steps:
+      - name: DNS
+        run: getent hosts "$HOST" || echo "DNS lookup failed"
+
+      - name: TLS and HTTP
+        run: curl -sS -m 20 -i "https://$HOST/" 2>&1 | head -12 || true
+
+      - name: WebSocket handshake
+        run: |
+          for i in 1 2 3; do
+            echo "--- attempt $i"
+            curl -sS -m 8 -i --http1.1 \
+              -H "Connection: Upgrade" -H "Upgrade: websocket" \
+              -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+              "https://$HOST/" 2>&1 | head -8 | tee /tmp/ws.txt
+            grep -q " 101 " /tmp/ws.txt && { echo "RESULT: WebSocket handshake OK"; exit 0; }
+            sleep 5
+          done
+          echo "RESULT: WebSocket handshake FAILED"
+          exit 1
