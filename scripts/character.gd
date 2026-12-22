@@ -7,6 +7,8 @@ extends Node2D
 const W := 10
 const H := 16
 const PIXEL := 4.0  # screen pixels per sprite pixel
+const BOB_SPEED := 6.5  # walk bob rate (hops/s = BOB_SPEED / PI)
+const BOB_HEIGHT := 5.0
 const BODY_Y := -8.0  # sprite centre relative to the node (feet end up below it)
 const TOP := BODY_Y - H * PIXEL / 2.0  # y of the top of the sprite
 const FEET := BODY_Y + H * PIXEL / 2.0
@@ -141,6 +143,7 @@ var _body: Node2D
 var _bubble: Label
 var _bubble_time := 0.0
 var _t := 0.0
+var _walk_grace := 0.0
 
 
 static func _texture(part: String) -> ImageTexture:
@@ -217,9 +220,15 @@ func say(text: String) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	var bob := 0.0
+	# Keep bobbing briefly after `moving` drops, so it doesn't flicker on and
+	# off between server snapshots.
 	if moving:
-		bob = -absf(sin(_t * 14.0)) * 4.0
+		_walk_grace = 0.2
+	else:
+		_walk_grace = maxf(_walk_grace - delta, 0.0)
+	var bob := 0.0
+	if _walk_grace > 0.0:
+		bob = -absf(sin(_t * BOB_SPEED)) * BOB_HEIGHT
 	_body.position = Vector2(0, BODY_Y + bob)
 	if _bubble_time > 0.0:
 		_bubble_time -= delta
