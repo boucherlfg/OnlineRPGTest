@@ -184,13 +184,13 @@ func _build_welcome() -> void:
 	layer.add_child(_hud)
 
 	_chat_bar = HBoxContainer.new()
-	# Centred and at most phone-width, so it doesn't stretch across a desktop window.
-	_chat_bar.anchor_left = 0.5
-	_chat_bar.anchor_right = 0.5
+	# Bottom-left, at most phone-width, so it doesn't stretch across a desktop window.
+	_chat_bar.anchor_left = 0.0
+	_chat_bar.anchor_right = 0.0
 	_chat_bar.anchor_top = 1.0
 	_chat_bar.anchor_bottom = 1.0
-	_chat_bar.offset_left = -344
-	_chat_bar.offset_right = 344
+	_chat_bar.offset_left = 16
+	_chat_bar.offset_right = 704
 	_chat_bar.offset_top = -96
 	_chat_bar.offset_bottom = -16
 	_chat_bar.add_theme_constant_override("separation", 10)
