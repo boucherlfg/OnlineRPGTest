@@ -220,7 +220,8 @@ func popup(text: String) -> void:
 	l.add_theme_color_override("font_color", Color("#ffe27a"))
 	l.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.02))
 	l.add_theme_constant_override("outline_size", 6)
-	l.position = Vector2(-30, TOP - 36)
+	var width := ThemeDB.fallback_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+	l.position = Vector2(-width / 2.0 - 6.0, TOP - 36)  # centred above the head, however long the text
 	add_child(l)
 	var tw := create_tween()
 	tw.set_parallel(true)

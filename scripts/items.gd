@@ -25,8 +25,9 @@ const ITEMS := {
 	"torch": {"name": "Torch", "max_stack": 10},
 	"cooked_meat": {"name": "Cooked Meat", "max_stack": 10},
 	"iron_ingot": {"name": "Iron Ingot", "max_stack": 20},
-	"stone_axe": {"name": "Stone Axe", "max_stack": 1},
-	"iron_pickaxe": {"name": "Iron Pickaxe", "max_stack": 1},
+	"stone_axe": {"name": "Stone Axe", "max_stack": 1, "tip": "Carry it to chop trees"},
+	"stone_pickaxe": {"name": "Stone Pickaxe", "max_stack": 1, "tip": "Carry it to break boulders"},
+	"iron_pickaxe": {"name": "Iron Pickaxe", "max_stack": 1, "tip": "Breaks boulders twice as fast"},
 	"bandage": {"name": "Bandage", "max_stack": 10},
 	"crafting_table": {"name": "Crafting Table", "max_stack": 5},
 	"smelting_station": {"name": "Smelting Station", "max_stack": 5},
@@ -38,6 +39,11 @@ const ITEMS := {
 
 static func max_stack(item: String) -> int:
 	return ITEMS[item]["max_stack"]
+
+
+## A short description for tools ("" for everything else).
+static func tip(item: String) -> String:
+	return ITEMS[item].get("tip", "")
 
 
 static func display_name(item: String) -> String:

@@ -7,6 +7,7 @@ const Items = preload("res://scripts/items.gd")
 const Meadow = preload("res://scripts/meadow.gd")
 const Recipes = preload("res://scripts/recipes.gd")
 const Structures = preload("res://scripts/structures.gd")
+const Tools = preload("res://scripts/tools.gd")
 
 const SPEED := 220.0
 const MAX_NAME_LENGTH := 16
@@ -20,6 +21,8 @@ const LOGS_PER_TREE := 2
 const BOULDER_HP := 4           # hits to break a boulder
 const BOULDER_REGROW_TIME := 90.0
 const ROCKS_PER_BOULDER := 3
+const FLINT_SHED_CHANCE := 0.2   # one boulder shed in five is a piece of flint (so early tools can be made from what lies about)
+const MAX_GROUND_FLINT := 12
 const FLINT_CHANCE := 0.35       # a plain boulder sometimes drops a piece of flint when destroyed
 const DIAMOND_CHANCE := 0.12     # a coal boulder rarely hides a diamond
 const PLANT_REGROW_TIME := 120.0  # picked plants and flowers grow back after this
@@ -182,14 +185,22 @@ func _on_move(id: int, target: Vector2) -> void:
 
 ## Walk next to a standing tree and start chopping it.
 func _on_chop(id: int, cell: Vector2i) -> void:
-	if _tree_hp.has(cell):
-		_start_attack(id, cell, "tree")
+	if not players.has(id) or not _tree_hp.has(cell):
+		return
+	if Tools.best_power(players[id]["inventory"], "axe") == 0:
+		Net.notice.rpc_id(id, Tools.MISSING["axe"])
+		return
+	_start_attack(id, cell, "tree")
 
 
 ## Walk next to a standing boulder and start breaking it.
 func _on_break(id: int, cell: Vector2i) -> void:
-	if _boulder_hp.has(cell):
-		_start_attack(id, cell, "boulder")
+	if not players.has(id) or not _boulder_hp.has(cell):
+		return
+	if Tools.best_power(players[id]["inventory"], "pickaxe") == 0:
+		Net.notice.rpc_id(id, Tools.MISSING["pickaxe"])
+		return
+	_start_attack(id, cell, "boulder")
 
 
 ## Walk to a free cell next to `cell` and start attacking it (tree or boulder).
@@ -353,6 +364,11 @@ func _update_chopping(id: int, delta: float) -> void:
 	p["chop_timer"] += delta
 	if p["chop_timer"] >= CHOP_INTERVAL:
 		p["chop_timer"] -= CHOP_INTERVAL
+		var tool_kind := "axe" if kind == "tree" else "pickaxe"
+		if Tools.best_power(p["inventory"], tool_kind) == 0:  # dropped or lost the tool meanwhile
+			Net.notice.rpc_id(id, Tools.MISSING[tool_kind])
+			_stop_chopping(p)
+			return
 		if kind == "tree":
 			_hit_tree(id, target)
 		else:
@@ -421,7 +437,7 @@ func _drop_around(origin: Vector2i, item: String, count: int) -> void:
 
 
 func _hit_boulder(id: int, cell: Vector2i) -> void:
-	var hp: int = _boulder_hp[cell] - 1
+	var hp: int = _boulder_hp[cell] - Tools.best_power(players[id]["inventory"], "pickaxe")  # iron breaks twice as fast
 	if hp > 0:
 		_boulder_hp[cell] = hp
 		if _broadcast_possible():
@@ -502,7 +518,9 @@ func _update_rocks(delta: float) -> void:
 		_rock_timer[cell] -= delta
 		if _rock_timer[cell] <= 0.0:
 			_rock_timer[cell] = randf_range(ROCK_INTERVAL_MIN, ROCK_INTERVAL_MAX)
-			if _shed_item(cell, "rock", MAX_GROUND_ROCKS) and _broadcast_possible():
+			var shed := "flint" if randf() < FLINT_SHED_CHANCE else "rock"
+			var cap := MAX_GROUND_FLINT if shed == "flint" else MAX_GROUND_ROCKS
+			if _shed_item(cell, shed, cap) and _broadcast_possible():
 				Net.boulder_hit.rpc(cell, _boulder_hp[cell])  # the boulder shakes as the rock falls
 
 

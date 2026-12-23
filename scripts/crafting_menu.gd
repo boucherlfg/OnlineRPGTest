@@ -95,6 +95,14 @@ func _build_row(recipe: Dictionary) -> Control:
 	name_label.add_theme_font_size_override("font_size", 26)
 	info.add_child(name_label)
 
+	var tip := Items.tip(out["item"])
+	if tip != "":  # tools say what they are for
+		var tip_label := Label.new()
+		tip_label.text = tip
+		tip_label.add_theme_font_size_override("font_size", 18)
+		tip_label.add_theme_color_override("font_color", Color(0.72, 0.78, 0.9))
+		info.add_child(tip_label)
+
 	var station_label := Label.new()  # "Crafting Table nearby" (green) / "Needs a Crafting Table nearby" (red)
 	station_label.add_theme_font_size_override("font_size", 20)
 	station_label.visible = recipe["station"] != ""
