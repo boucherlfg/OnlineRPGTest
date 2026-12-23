@@ -34,6 +34,11 @@ signal plant_regrown_received(plant_id: int)
 signal plants_synced(picked: Array)
 signal attack_rabbit_requested(peer_id: int, rabbit_id: int)
 signal craft_requested(peer_id: int, recipe_id: String)
+signal place_requested(peer_id: int, slot: int, cell: Vector2i)
+signal dismantle_requested(peer_id: int, cell: Vector2i)
+signal structure_placed_received(cell: Vector2i, kind: String)
+signal structure_removed_received(cell: Vector2i, kind: String)
+signal structures_synced(floors: Array, objects: Dictionary)
 signal rabbits_received(snapshot: Dictionary)
 signal rabbit_hit_received(rabbit_id: int)
 signal rabbit_died_received(rabbit_id: int, pos: Vector2)
@@ -274,3 +279,39 @@ func craft(recipe_id: String) -> void:
 	if not multiplayer.is_server():
 		return
 	craft_requested.emit(multiplayer.get_remote_sender_id(), recipe_id)
+
+
+## Client -> server: place the item in inventory `slot` on map tile `cell`
+## (walking there first if needed).
+@rpc("any_peer", "call_remote", "reliable")
+func place_structure(slot: int, cell: Vector2i) -> void:
+	if not multiplayer.is_server():
+		return
+	place_requested.emit(multiplayer.get_remote_sender_id(), slot, cell)
+
+
+## Client -> server: take down the wall/station on `cell` (or, if there is none,
+## the floor) and get the item back.
+@rpc("any_peer", "call_remote", "reliable")
+func dismantle_structure(cell: Vector2i) -> void:
+	if not multiplayer.is_server():
+		return
+	dismantle_requested.emit(multiplayer.get_remote_sender_id(), cell)
+
+
+## Server -> clients: a structure was placed / removed. `kind` is "floor" or an
+## object kind ("wall", "crafting_table", ...).
+@rpc("authority", "call_remote", "reliable")
+func structure_placed(cell: Vector2i, kind: String) -> void:
+	structure_placed_received.emit(cell, kind)
+
+
+@rpc("authority", "call_remote", "reliable")
+func structure_removed(cell: Vector2i, kind: String) -> void:
+	structure_removed_received.emit(cell, kind)
+
+
+## Server -> one joining client: everything built so far.
+@rpc("authority", "call_remote", "reliable")
+func structures_sync(floors: Array, objects: Dictionary) -> void:
+	structures_synced.emit(floors, objects)

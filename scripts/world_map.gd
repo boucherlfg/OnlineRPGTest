@@ -21,6 +21,9 @@ const BOULDER_SEED := 7301
 
 static var _trees: Array[Vector2i] = []
 static var _tree_set := {}
+static var _tree_sites := {}  # every seeded tree spot (standing or felled): nothing may be built there
+static var _floors := {}   # cell -> true: a player-built floor
+static var _objects := {}  # cell -> kind: a player-built wall or station
 static var _boulders: Array[Vector2i] = []
 static var _boulder_set := {}
 static var _boulder_kinds := {}  # cell -> "stone" | "iron" | "coal"
@@ -68,9 +71,55 @@ static func set_boulder_alive(cell: Vector2i, alive: bool) -> void:
 		_boulder_set.erase(cell)
 
 
-## Cells that cannot be walked on (walls, standing trees, intact boulders).
+## Cells that cannot be walked on (walls, standing trees, intact boulders,
+## and player-built walls/stations).
 static func is_blocked(cell: Vector2i) -> bool:
-	return is_wall(cell) or is_tree(cell) or is_boulder(cell)
+	return is_wall(cell) or is_tree(cell) or is_boulder(cell) or _objects.has(cell)
+
+
+## A seeded tree or boulder spot (even if the tree is felled or the boulder
+## broken right now): it grows back, so nothing may be built on it.
+static func is_resource_site(cell: Vector2i) -> bool:
+	trees()
+	boulders()
+	return _tree_sites.has(cell) or _boulder_kinds.has(cell)
+
+
+## --- Player-built structures (the server decides; clients mirror its events).
+
+static func has_floor(cell: Vector2i) -> bool:
+	return _floors.has(cell)
+
+
+static func has_object(cell: Vector2i) -> bool:
+	return _objects.has(cell)
+
+
+static func object_kind(cell: Vector2i) -> String:
+	return _objects.get(cell, "")
+
+
+static func set_floor(cell: Vector2i, present: bool) -> void:
+	if present:
+		_floors[cell] = true
+	else:
+		_floors.erase(cell)
+
+
+## Put an object (kind "wall", "anvil"...) on a tile, or remove it with kind "".
+static func set_object(cell: Vector2i, kind: String) -> void:
+	if kind == "":
+		_objects.erase(cell)
+	else:
+		_objects[cell] = kind
+
+
+static func floors() -> Array:
+	return _floors.keys()
+
+
+static func objects() -> Dictionary:
+	return _objects
 
 
 ## Every tree position (including felled ones). Standing trees: is_tree().
@@ -95,6 +144,7 @@ static func trees() -> Array[Vector2i]:
 		if ok:
 			_trees.append(c)
 			_tree_set[c] = true
+			_tree_sites[c] = true
 	return _trees
 
 

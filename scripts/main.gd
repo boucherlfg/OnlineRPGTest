@@ -12,6 +12,8 @@ const Ground = preload("res://scripts/ground.gd")
 const Meadow = preload("res://scripts/meadow.gd")
 const Rabbit = preload("res://scripts/rabbit.gd")
 const CraftingMenu = preload("res://scripts/crafting_menu.gd")
+const Structure = preload("res://scripts/structure.gd")
+const Structures = preload("res://scripts/structures.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
@@ -30,7 +32,11 @@ var _item_totals := {}  # item name -> how many the player carries (for +N popup
 var _slot_icons: Array[TextureRect] = []
 var _slot_counts: Array[Label] = []
 var _inv_bar: HBoxContainer
-var _selected_slot := 0
+var _selected_slot := -1  # -1 = nothing selected (so taps just move/interact)
+var _floor_nodes := {}   # cell -> Structure (floors)
+var _object_nodes := {}  # cell -> Structure (walls, stations)
+var _ghost: Structure  # preview of what would be placed
+var _ghost_kind := ""
 var _pointer := Vector2.ZERO  # last mouse/touch position, in screen (viewport) coordinates
 var _sel_label: Label
 var _slots: Array[InventorySlot] = []
@@ -93,6 +99,9 @@ func _ready() -> void:
 		if _rabbit_nodes.has(id):
 			_rabbit_nodes[id].hurt())
 	Net.rabbit_died_received.connect(func(id: int, pos: Vector2) -> void: _puff(pos + Vector2(0, -10)))
+	Net.structure_placed_received.connect(_on_structure_placed)
+	Net.structure_removed_received.connect(_on_structure_removed)
+	Net.structures_synced.connect(_on_structures_synced)
 	Net.plant_picked_received.connect(func(id: int) -> void: _ground.set_picked(id, true))
 	Net.plant_regrown_received.connect(func(id: int) -> void: _ground.set_picked(id, false))
 	Net.plants_synced.connect(func(picked: Array) -> void: _ground.reset_picked(picked))
@@ -100,7 +109,7 @@ func _ready() -> void:
 
 ## What a tap at this world point would act on: {"kind": "pile", "id": int},
 ## {"kind": "plant", "id": int} (a plant or flower in the meadow),
-## {"kind": "rabbit", "id": int},
+## {"kind": "rabbit", "id": int}, {"kind": "structure", "cell": Vector2i} (a built wall/station: tap to dismantle),
 ## {"kind": "tree", "cell": Vector2i}, {"kind": "boulder", "cell": Vector2i},
 ## or {} if it would just be a move. Piles win; between a tree and a boulder
 ## the one in front (lower on screen) wins; a rabbit is checked before them. The tap handler and the cursor
@@ -112,6 +121,9 @@ func _interactable_at(point: Vector2) -> Dictionary:
 	var rabbit := _rabbit_at(point)
 	if rabbit >= 0:
 		return {"kind": "rabbit", "id": rabbit}
+	var built: Variant = _object_at(point)
+	if built != null:
+		return {"kind": "structure", "cell": built}
 	var tree: Variant = _tree_at(point)
 	var boulder: Variant = _boulder_at(point)
 	if tree == null and boulder == null:
@@ -126,6 +138,12 @@ func _interactable_at(point: Vector2) -> Dictionary:
 	return {"kind": "boulder", "cell": boulder}
 
 
+func _ui_under_pointer() -> bool:
+	return (_inv_bar.visible and _inv_bar.get_global_rect().has_point(_pointer)) \
+		or (_chat_bar.visible and _chat_bar.get_global_rect().has_point(_pointer)) \
+		or (_crafting.visible and _crafting.get_global_rect().has_point(_pointer))
+
+
 ## A pointing hand while hovering anything a click would act on: piles,
 ## standing trees, intact boulders (mouse only; touch screens have no cursor).
 func _update_cursor() -> void:
@@ -135,7 +153,12 @@ func _update_cursor() -> void:
 			or (_chat_bar.visible and _chat_bar.get_global_rect().has_point(_pointer)) \
 			or (_crafting.visible and _crafting.get_global_rect().has_point(_pointer))
 		interactive = not over_ui and not _interactable_at(_to_world(_pointer)).is_empty()
-	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if interactive else Input.CURSOR_ARROW)
+	var shape := Input.CURSOR_ARROW
+	if interactive:
+		shape = Input.CURSOR_POINTING_HAND
+	elif playing and _placing_kind() != "" and not _ui_under_pointer():
+		shape = Input.CURSOR_CROSS  # building: tap a tile
+	Input.set_default_cursor_shape(shape)
 
 
 ## Follow `focus`, keeping the map in view. On an axis where the screen is
@@ -339,6 +362,105 @@ func _rabbit_at(point: Vector2) -> int:
 			best = id
 			best_d = d
 	return best
+
+
+## --- Built structures: mirror what the server tells us.
+
+func _add_structure(cell: Vector2i, kind: String, animate: bool) -> void:
+	var node := Structure.new()
+	add_child(node)
+	node.setup(cell, kind)
+	if animate:
+		node.pop()
+	if kind == "floor":
+		WorldMap.set_floor(cell, true)
+		_floor_nodes[cell] = node
+	else:
+		WorldMap.set_object(cell, kind)
+		_object_nodes[cell] = node
+
+
+func _remove_structure(cell: Vector2i, kind: String) -> void:
+	if kind == "floor":
+		WorldMap.set_floor(cell, false)
+		if _floor_nodes.has(cell):
+			_floor_nodes[cell].queue_free()
+			_floor_nodes.erase(cell)
+	else:
+		WorldMap.set_object(cell, "")
+		if _object_nodes.has(cell):
+			_object_nodes[cell].queue_free()
+			_object_nodes.erase(cell)
+
+
+func _on_structure_placed(cell: Vector2i, kind: String) -> void:
+	_add_structure(cell, kind, true)
+
+
+func _on_structure_removed(cell: Vector2i, kind: String) -> void:
+	_remove_structure(cell, kind)
+	_puff(WorldMap.cell_center(cell))
+
+
+## On joining: show exactly what has been built.
+func _on_structures_synced(floors: Array, objects: Dictionary) -> void:
+	for cell in _floor_nodes.keys():
+		_remove_structure(cell, "floor")
+	for cell in _object_nodes.keys():
+		_remove_structure(cell, _object_nodes[cell].kind)
+	for cell in floors:
+		_add_structure(cell, "floor", false)
+	for cell in objects:
+		_add_structure(cell, objects[cell], false)
+
+
+## The built wall/station under a world point (its sprite stands up above its
+## tile, so taps on the visible part count), or null.
+func _object_at(point: Vector2) -> Variant:
+	var best: Variant = null
+	var best_y := -INF
+	for cell in _object_nodes:
+		var node: Node2D = _object_nodes[cell]
+		var rect := Rect2(node.position + Vector2(-WorldMap.CELL / 2.0, -node.height), Vector2(WorldMap.CELL, node.height + 2.0))
+		if rect.has_point(point) and node.position.y > best_y:
+			best = cell
+			best_y = node.position.y
+	return best
+
+
+## Can `kind` be placed on `cell`? (A guess from what the client knows; the server decides.)
+func _could_place(kind: String, cell: Vector2i) -> bool:
+	if cell.x < 0 or cell.y < 0 or cell.x >= WorldMap.COLS or cell.y >= WorldMap.ROWS:
+		return false
+	if WorldMap.is_resource_site(cell) or WorldMap.has_object(cell):
+		return false
+	return not WorldMap.has_floor(cell) if kind == "floor" else true
+
+
+## The semi-transparent preview of the structure that would be placed (mouse only).
+func _update_ghost() -> void:
+	var kind := _placing_kind() if playing else ""
+	var over_ui: bool = (_inv_bar.visible and _inv_bar.get_global_rect().has_point(_pointer)) \
+		or (_chat_bar.visible and _chat_bar.get_global_rect().has_point(_pointer)) \
+		or (_crafting.visible and _crafting.get_global_rect().has_point(_pointer))
+	if kind == "" or over_ui:
+		if _ghost != null:
+			_ghost.hide()
+		return
+	if kind != _ghost_kind or _ghost == null:
+		if _ghost != null:
+			_ghost.queue_free()
+		_ghost = Structure.new()
+		add_child(_ghost)
+		_ghost.setup(Vector2i.ZERO, kind)
+		_ghost.z_index = 5
+		_ghost_kind = kind
+	var cell := WorldMap.world_to_cell(_to_world(_pointer))
+	var ok := _could_place(kind, cell)
+	var base := WorldMap.cell_center(cell)
+	_ghost.position = base if kind == "floor" else base + Vector2(0, WorldMap.CELL / 2.0)
+	_ghost.modulate = Color(0.6, 1.0, 0.6, 0.6) if ok else Color(1.0, 0.45, 0.45, 0.6)
+	_ghost.show()
 
 
 ## The ground pile under a screen-space-independent world point, if any.
@@ -638,18 +760,31 @@ func _refresh_slots() -> void:
 
 ## Highlight a slot (click or number key). Selection is local to the client.
 func _select_slot(index: int) -> void:
-	_selected_slot = clampi(index, 0, Items.SLOTS - 1)
+	index = clampi(index, 0, Items.SLOTS - 1)
+	_selected_slot = -1 if index == _selected_slot else index  # selecting it again deselects
 	_update_selection()
+
+
+## The structure kind the selected inventory item would place ("" if none / not placeable).
+func _placing_kind() -> String:
+	if _selected_slot < 0 or _selected_slot >= _inventory.size() or _inventory[_selected_slot] == null:
+		return ""
+	return Structures.kind_for_item(_inventory[_selected_slot]["item"])
 
 
 func _update_selection() -> void:
 	for i in _slots.size():
 		_slots[i].set_selected(i == _selected_slot)
-	var slot = _inventory[_selected_slot] if _selected_slot < _inventory.size() else null
+	var slot = _inventory[_selected_slot] if _selected_slot >= 0 and _selected_slot < _inventory.size() else null
 	_sel_label.visible = slot != null and playing
 	if slot != null:
 		var count: int = slot["count"]
-		_sel_label.text = Items.display_name(slot["item"]) + (" x%d" % count if count > 1 else "")
+		var name: String = Items.display_name(slot["item"]) + (" x%d" % count if count > 1 else "")
+		if _placing_kind() != "":
+			name = "Placing: " + name + " - tap the ground (tap the slot to stop)"
+		_sel_label.text = name
+	if _placing_kind() == "" and _ghost != null:
+		_ghost.hide()
 
 
 ## A stack was dragged out of the bar. Released over the map, it is dropped on
@@ -729,6 +864,7 @@ func _on_disconnected() -> void:
 	shown.clear()
 	_clear_characters()
 	_clear_logs()
+	_on_structures_synced([], {})
 	for rabbit in _rabbit_nodes.values():
 		rabbit.queue_free()
 	_rabbit_nodes.clear()
@@ -815,7 +951,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			_marker = target
 			_marker_time = 0.6
 			var thing := _interactable_at(target)
+			var placing := _placing_kind()
+			if placing != "" and (thing.is_empty() or thing["kind"] == "plant"):
+				# Holding something placeable: a tap on open ground builds there. With a
+				# floor selected, tapping an existing floor picks it up instead.
+				var cell := WorldMap.world_to_cell(target)
+				thing = {"kind": "dismantle_floor" if placing == "floor" and WorldMap.has_floor(cell) else "place", "cell": cell}
 			match thing.get("kind", ""):
+				"place":
+					Net.place_structure.rpc_id(1, _selected_slot, thing["cell"])
+				"dismantle_floor":
+					Net.dismantle_structure.rpc_id(1, thing["cell"])
 				"pile":
 					Net.pickup_item.rpc_id(1, thing["id"])
 				"tree":
@@ -826,6 +972,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					Net.pick_plant.rpc_id(1, thing["id"])
 				"rabbit":
 					Net.attack_rabbit.rpc_id(1, thing["id"])
+				"structure":
+					Net.dismantle_structure.rpc_id(1, thing["cell"])
 				_:
 					Net.move_to.rpc_id(1, target)
 
@@ -850,6 +998,7 @@ func _process(delta: float) -> void:
 	var me := multiplayer.get_unique_id() if playing else -1
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	_update_cursor()
+	_update_ghost()
 	_update_rabbits(delta)
 	if playing:
 		_hud.text = "%d online" % shown.size()

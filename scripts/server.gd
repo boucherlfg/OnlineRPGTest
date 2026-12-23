@@ -6,6 +6,7 @@ const WorldMap = preload("res://scripts/world_map.gd")
 const Items = preload("res://scripts/items.gd")
 const Meadow = preload("res://scripts/meadow.gd")
 const Recipes = preload("res://scripts/recipes.gd")
+const Structures = preload("res://scripts/structures.gd")
 
 const SPEED := 220.0
 const MAX_NAME_LENGTH := 16
@@ -22,6 +23,8 @@ const ROCKS_PER_BOULDER := 3
 const FLINT_CHANCE := 0.35       # a plain boulder sometimes drops a piece of flint when destroyed
 const DIAMOND_CHANCE := 0.12     # a coal boulder rarely hides a diamond
 const PLANT_REGROW_TIME := 120.0  # picked plants and flowers grow back after this
+const BUILD_REACH := 130.0          # how close you must be to place/dismantle (about 3 tiles)
+const BUILD_CLEARANCE := 30.0       # no walls/stations on a tile with a player, rabbit or item this close to its centre
 const RABBIT_COUNT := 16
 const RABBIT_LEASH := 400.0         # 10 tiles ("10 m"): a rabbit never strays farther than this from its spawn point
 const RABBIT_HP := 3
@@ -50,7 +53,7 @@ const DROP_MIN_DISTANCE := 56.0  # dropped items land this far from you (not on 
 const DROP_MAX_DISTANCE := 96.0  # ...and no farther than this
 
 # peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
-# null), "pickup_plant" (meadow id or null), "attack_rabbit" (rabbit id or null), "rabbit_replan", "chop_kind" ("tree" or "boulder"), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
+# null), "place_order" ({"slot", "cell"} or null), "dismantle_cell" (Vector2i or null), "pickup_plant" (meadow id or null), "attack_rabbit" (rabbit id or null), "rabbit_replan", "chop_kind" ("tree" or "boulder"), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
 # null or {"item", "count"})}
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
@@ -97,6 +100,8 @@ func _ready() -> void:
 	Net.pick_plant_requested.connect(_on_pick_plant)
 	Net.attack_rabbit_requested.connect(_on_attack_rabbit)
 	Net.craft_requested.connect(_on_craft)
+	Net.place_requested.connect(_on_place)
+	Net.dismantle_requested.connect(_on_dismantle)
 	for rabbit_id in RABBIT_COUNT:
 		_rabbit_spawns[rabbit_id] = WorldMap.cell_center(_random_open_cell())
 		_spawn_rabbit(rabbit_id)
@@ -126,6 +131,8 @@ func _on_join(id: int, player_name: String) -> void:
 		"chopping": false,
 		"pickup_item": null,
 		"pickup_plant": null,
+		"place_order": null,
+		"dismantle_cell": null,
 		"attack_rabbit": null,
 		"rabbit_replan": 0.0,
 		"inventory": _empty_inventory(),
@@ -134,6 +141,7 @@ func _on_join(id: int, player_name: String) -> void:
 	Net.trees_sync.rpc_id(id, _regrow.keys())
 	Net.boulders_sync.rpc_id(id, _boulder_regrow.keys())
 	Net.plants_sync.rpc_id(id, _plant_regrow.keys())
+	Net.structures_sync.rpc_id(id, WorldMap.floors(), WorldMap.objects())
 	var ground := {}
 	for item_id in _items:
 		var it: Dictionary = _items[item_id]
@@ -151,6 +159,8 @@ func _on_peer_disconnected(id: int) -> void:
 func _stop_chopping(p: Dictionary) -> void:
 	p["pickup_item"] = null  # any new order also cancels a pending pickup
 	p["pickup_plant"] = null
+	p["place_order"] = null
+	p["dismantle_cell"] = null
 	p["attack_rabbit"] = null
 	p["chop_cell"] = null
 	p["chopping"] = false
@@ -273,6 +283,7 @@ func _physics_process(delta: float) -> void:
 		_update_pickup(id)
 		_update_plant_pickup(id)
 		_update_rabbit_attack(id, delta)
+		_update_building(id)
 	_update_rabbits(delta)
 	_update_regrowth(delta)
 	_update_boulder_regrowth(delta)
@@ -583,6 +594,8 @@ func _on_pick_plant(id: int, plant_id: int) -> void:
 		return
 	var p: Dictionary = players[id]
 	var plant_pos: Vector2 = pickables[plant_id]["pos"]
+	if WorldMap.is_blocked(WorldMap.world_to_cell(plant_pos)):
+		return  # built over
 	var from := WorldMap.world_to_cell(p["pos"])
 	var to := WorldMap.nearest_open(WorldMap.world_to_cell(plant_pos))
 	var path := _astar.get_point_path(from, to)
@@ -746,6 +759,9 @@ func _add_item(inv: Array, item: String, amount: int) -> int:
 
 func _spawn_rabbit(rabbit_id: int) -> void:
 	var spawn: Vector2 = _rabbit_spawns[rabbit_id]
+	if WorldMap.is_blocked(WorldMap.world_to_cell(spawn)):  # something was built there
+		spawn = WorldMap.cell_center(WorldMap.nearest_open(WorldMap.world_to_cell(spawn)))
+		_rabbit_spawns[rabbit_id] = spawn
 	_rabbits[rabbit_id] = {
 		"pos": spawn, "spawn": spawn, "hp": RABBIT_HP,
 		"state": "idle", "timer": randf_range(0.5, 3.0), "path": PackedVector2Array(),
@@ -868,6 +884,8 @@ func _rabbit_go_eat(rabbit_id: int, r: Dictionary) -> bool:
 			continue
 		if plant["pos"].distance_to(r["spawn"]) > RABBIT_LEASH:
 			continue
+		if WorldMap.is_blocked(WorldMap.world_to_cell(plant["pos"])):
+			continue  # under a wall or station
 		var d: float = plant["pos"].distance_to(r["pos"])
 		if d < best_d:
 			best = plant_id
@@ -985,3 +1003,171 @@ func _kill_rabbit(attacker_id: int, rabbit_id: int) -> void:
 	for pid in players:  # anyone chasing it stops right away
 		if players[pid]["attack_rabbit"] == rabbit_id:
 			_stop_chopping(players[pid])
+
+
+# --- Building -----------------------------------------------------------------
+# Each tile can hold a floor (walkable) and one object (wall/station: solid).
+# The player walks within BUILD_REACH of the tile first, then the server checks
+# everything again and places or dismantles it.
+
+## Why `kind` can't be built on `cell` right now ("" if it can).
+func _build_problem(kind: String, cell: Vector2i) -> String:
+	if cell.x < 0 or cell.y < 0 or cell.x >= WorldMap.COLS or cell.y >= WorldMap.ROWS:
+		return "Outside the map"
+	if WorldMap.is_resource_site(cell) or WorldMap.is_wall(cell):
+		return "Can't build here"
+	if WorldMap.has_object(cell):
+		return "Something is already built here"
+	if kind == "floor":
+		return "There is already a floor here" if WorldMap.has_floor(cell) else ""
+	# A solid object: nobody (and nothing) may be standing in it.
+	var centre := WorldMap.cell_center(cell)
+	for pid in players:
+		if players[pid]["pos"].distance_to(centre) < BUILD_CLEARANCE:
+			return "Someone is standing there"
+	for rabbit_id in _rabbits:
+		if _rabbits[rabbit_id]["pos"].distance_to(centre) < BUILD_CLEARANCE:
+			return "A rabbit is in the way"
+	for item_id in _items:
+		if _items[item_id]["pos"].distance_to(centre) < BUILD_CLEARANCE:
+			return "Something is on the ground there"
+	return ""
+
+
+func _on_place(id: int, slot: int, cell: Vector2i) -> void:
+	if not players.has(id) or slot < 0 or slot >= Items.SLOTS:
+		return
+	var stack = players[id]["inventory"][slot]
+	if stack == null:
+		return
+	var kind := Structures.kind_for_item(stack["item"])
+	if kind == "":
+		return
+	var problem := _build_problem(kind, cell)
+	if problem != "":
+		Net.notice.rpc_id(id, problem)
+		return
+	_stop_chopping(players[id])
+	players[id]["place_order"] = {"slot": slot, "cell": cell}
+	_walk_within_reach(players[id], cell, kind == "floor")
+
+
+func _on_dismantle(id: int, cell: Vector2i) -> void:
+	if not players.has(id) or not (WorldMap.has_object(cell) or WorldMap.has_floor(cell)):
+		return
+	_stop_chopping(players[id])
+	players[id]["dismantle_cell"] = cell
+	_walk_within_reach(players[id], cell, not WorldMap.has_object(cell))
+
+
+## Start walking so the player ends up within BUILD_REACH of `cell` (nothing to do if already close).
+func _walk_within_reach(p: Dictionary, cell: Vector2i, can_stand_on_it: bool) -> void:
+	var centre := WorldMap.cell_center(cell)
+	if p["pos"].distance_to(centre) <= BUILD_REACH:
+		return
+	var from := WorldMap.world_to_cell(p["pos"])
+	var path := PackedVector2Array()
+	if can_stand_on_it:
+		path = _astar.get_point_path(from, cell)
+	else:  # solid: stop beside it
+		var spots: Array[Vector2i] = []
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				var n := cell + Vector2i(dx, dy)
+				if (dx != 0 or dy != 0) and n.x >= 0 and n.y >= 0 and n.x < WorldMap.COLS \
+						and n.y < WorldMap.ROWS and not WorldMap.is_blocked(n):
+					spots.append(n)
+		spots.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			return WorldMap.cell_center(a).distance_squared_to(p["pos"]) \
+				< WorldMap.cell_center(b).distance_squared_to(p["pos"]))
+		for spot in spots:
+			path = _astar.get_point_path(from, spot)
+			if not path.is_empty():
+				break
+	if path.size() > 1:
+		path.remove_at(0)
+	p["path"] = path
+
+
+func _update_building(id: int) -> void:
+	var p: Dictionary = players[id]
+	var order = p["place_order"]
+	var dismantle = p["dismantle_cell"]
+	if order == null and dismantle == null:
+		return
+	var cell: Vector2i = order["cell"] if order != null else dismantle
+	if p["pos"].distance_to(WorldMap.cell_center(cell)) > BUILD_REACH:
+		if p["path"].is_empty():  # couldn't get close: give up
+			p["place_order"] = null
+			p["dismantle_cell"] = null
+		return
+	p["path"] = PackedVector2Array()  # stop walking: we are in reach
+	p["place_order"] = null
+	p["dismantle_cell"] = null
+	if order != null:
+		_do_place(id, order["slot"], order["cell"])
+	else:
+		_do_dismantle(id, dismantle)
+
+
+func _do_place(id: int, slot: int, cell: Vector2i) -> void:
+	var inv: Array = players[id]["inventory"]
+	var stack = inv[slot]
+	if stack == null:
+		return
+	var kind := Structures.kind_for_item(stack["item"])
+	var problem := _build_problem(kind, cell) if kind != "" else "Can't place that"
+	if problem != "":
+		Net.notice.rpc_id(id, problem)
+		return
+	stack["count"] -= 1
+	if stack["count"] <= 0:
+		inv[slot] = null
+	Net.inventory.rpc_id(id, inv)
+	if kind == "floor":
+		WorldMap.set_floor(cell, true)
+	else:
+		WorldMap.set_object(cell, kind)
+		_astar.set_point_solid(cell, true)
+		_clear_paths_through(cell)
+	print(players[id]["name"], " placed a ", kind, " at ", cell)
+	if _broadcast_possible():
+		Net.structure_placed.rpc(cell, kind)
+
+
+func _do_dismantle(id: int, cell: Vector2i) -> void:
+	var kind := WorldMap.object_kind(cell)
+	if kind != "":
+		WorldMap.set_object(cell, "")
+		_astar.set_point_solid(cell, false)
+	elif WorldMap.has_floor(cell):
+		kind = "floor"
+		WorldMap.set_floor(cell, false)
+	else:
+		return
+	var item := Structures.item_for_kind(kind)
+	if _add_item(players[id]["inventory"], item, 1) < 1:
+		_spawn_item(item, 1, WorldMap.cell_center(cell))  # inventory full: it falls on the ground
+	Net.inventory.rpc_id(id, players[id]["inventory"])
+	print(players[id]["name"], " dismantled a ", kind, " at ", cell)
+	if _broadcast_possible():
+		Net.structure_removed.rpc(cell, kind)
+
+
+## A new solid object: anyone walking a path that crosses its tile stops instead of walking through it.
+func _clear_paths_through(cell: Vector2i) -> void:
+	var centre := WorldMap.cell_center(cell)
+	for pid in players:
+		var p: Dictionary = players[pid]
+		for point in p["path"]:
+			if point.distance_to(centre) < WorldMap.CELL * 0.75:
+				p["path"] = PackedVector2Array()
+				_stop_chopping(p)
+				break
+	for rabbit_id in _rabbits:
+		var r: Dictionary = _rabbits[rabbit_id]
+		for point in r["path"]:
+			if point.distance_to(centre) < WorldMap.CELL * 0.75:
+				_rabbit_release_plant(rabbit_id, r)
+				_rabbit_idle(r, 0.5)
+				break

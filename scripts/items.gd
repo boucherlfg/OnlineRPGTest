@@ -28,6 +28,11 @@ const ITEMS := {
 	"stone_axe": {"name": "Stone Axe", "max_stack": 1},
 	"iron_pickaxe": {"name": "Iron Pickaxe", "max_stack": 1},
 	"bandage": {"name": "Bandage", "max_stack": 10},
+	"crafting_table": {"name": "Crafting Table", "max_stack": 5},
+	"smelting_station": {"name": "Smelting Station", "max_stack": 5},
+	"anvil": {"name": "Anvil", "max_stack": 5},
+	"wood_floor": {"name": "Wood Floor", "max_stack": 50},
+	"stone_wall": {"name": "Stone Wall", "max_stack": 50},
 }
 
 

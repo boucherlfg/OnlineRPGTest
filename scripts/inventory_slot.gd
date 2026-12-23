@@ -12,6 +12,7 @@ var icon: TextureRect  # set by the parent
 var normal_style: StyleBox
 var selected_style: StyleBox
 var _dragging := false
+var _click_armed := false
 
 
 func set_selected(on: bool) -> void:
@@ -19,8 +20,12 @@ func set_selected(on: bool) -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		selected.emit(index)  # click (or tap) selects this slot
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_click_armed = true
+		elif _click_armed:  # released without having started a drag: that was a click/tap
+			_click_armed = false
+			selected.emit(index)
 
 
 func _get_drag_data(_at_position: Vector2) -> Variant:
@@ -38,6 +43,7 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 	var holder := Control.new()  # set_drag_preview moves the root, so offset the child
 	holder.add_child(preview)
 	set_drag_preview(holder)
+	_click_armed = false  # dragging, so not a click
 	icon.modulate.a = 0.3  # dim the source while dragging
 	_dragging = true
 	return {"slot": index}
