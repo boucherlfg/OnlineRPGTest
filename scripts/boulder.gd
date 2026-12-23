@@ -49,6 +49,32 @@ const MASKS := {
 		"..............",
 		"..............",
 	],
+	"flecks": [
+		"..............",
+		"..............",
+		".....#...#....",
+		"..#....#......",
+		"......#...#.#.",
+		".##.....#.....",
+		".....#....#...",
+		"..#......#....",
+		"......#...#...",
+		"..............",
+		"..............",
+	],
+	"glints": [
+		"..............",
+		"..............",
+		"......#.......",
+		"..............",
+		"..............",
+		"........#.....",
+		"..............",
+		"...#..........",
+		"..............",
+		"..............",
+		"..............",
+	],
 	"rubble": [
 		"..............",
 		"..............",
@@ -68,13 +94,25 @@ const STONE := Color("#8b8f94")
 const SHADE := Color("#666a71")
 const LIGHT := Color("#bcc0c5")
 
+# Colours per boulder kind (see WorldMap.boulder_kind). Ore boulders add flecks.
+const PALETTES := {
+	"stone": {"body": STONE, "shade": SHADE, "light": LIGHT},
+	"iron": {"body": STONE, "shade": SHADE, "light": LIGHT,
+		"flecks": Color("#b5653a"), "glints": Color("#e0a070")},
+	"coal": {"body": Color("#4c4f55"), "shade": Color("#32343a"), "light": Color("#767980"),
+		"flecks": Color("#15161a"), "glints": Color("#a0a6b0")},
+}
+
 static var _textures := {}
 
 var _vis: Node2D
 var _body: Sprite2D
 var _shade: Sprite2D
 var _light: Sprite2D
+var _flecks: Sprite2D
+var _glints: Sprite2D
 var _rubble: Sprite2D
+var _color := STONE
 var _broken := false
 
 
@@ -95,10 +133,15 @@ func setup(cell: Vector2i) -> void:
 	position = WorldMap.cell_center(cell) + Vector2(0, 16)
 	_vis = Node2D.new()
 	add_child(_vis)
-	_body = _add_layer("body", STONE)
-	_shade = _add_layer("shade", SHADE)
-	_light = _add_layer("light", LIGHT)
-	_rubble = _add_layer("rubble", STONE.darkened(0.1))
+	var palette: Dictionary = PALETTES[WorldMap.boulder_kind(cell)]
+	_color = palette["body"]
+	_body = _add_layer("body", palette["body"])
+	_shade = _add_layer("shade", palette["shade"])
+	if palette.has("flecks"):  # ore boulders: speckled with their ore
+		_flecks = _add_layer("flecks", palette["flecks"])
+		_glints = _add_layer("glints", palette["glints"])
+	_light = _add_layer("light", palette["light"])
+	_rubble = _add_layer("rubble", _color.darkened(0.1))
 	_rubble.hide()
 
 
@@ -128,6 +171,9 @@ func set_broken(broken: bool, with_effect := false) -> void:
 	_body.visible = not broken
 	_shade.visible = not broken
 	_light.visible = not broken
+	if _flecks != null:
+		_flecks.visible = not broken
+		_glints.visible = not broken
 	_rubble.visible = broken
 	queue_redraw()
 	if broken and with_effect:
@@ -148,7 +194,7 @@ func _burst(amount: int) -> void:
 	p.gravity = Vector2(0, 320)
 	p.scale_amount_min = 3.0
 	p.scale_amount_max = 5.0
-	p.color = STONE
+	p.color = _color
 	add_child(p)
 	p.emitting = true
 	get_tree().create_timer(1.5).timeout.connect(p.queue_free)

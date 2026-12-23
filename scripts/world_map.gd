@@ -14,13 +14,16 @@ const WALLS: Array[Rect2i] = []
 # Counts are scaled with the map area (48 trees / 14 boulders per 32x32 tiles).
 const TREE_COUNT := 192
 const TREE_SEED := 20261222
-const BOULDER_COUNT := 56
+const BOULDER_COUNT := 56       # plain boulders
+const IRON_BOULDER_COUNT := 8   # iron-rich boulders, added on top of the plain ones
+const COAL_BOULDER_COUNT := 6   # coal-rich boulders, likewise
 const BOULDER_SEED := 7301
 
 static var _trees: Array[Vector2i] = []
 static var _tree_set := {}
 static var _boulders: Array[Vector2i] = []
 static var _boulder_set := {}
+static var _boulder_kinds := {}  # cell -> "stone" | "iron" | "coal"
 
 
 static func is_wall(cell: Vector2i) -> bool:
@@ -43,6 +46,12 @@ static func set_tree_alive(cell: Vector2i, alive: bool) -> void:
 		_tree_set[cell] = true
 	else:
 		_tree_set.erase(cell)
+
+
+## "stone", "iron" or "coal": what kind of boulder is (or was) at this cell.
+static func boulder_kind(cell: Vector2i) -> String:
+	boulders()
+	return _boulder_kinds.get(cell, "stone")
 
 
 static func is_boulder(cell: Vector2i) -> bool:
@@ -144,7 +153,10 @@ static func boulders() -> Array[Vector2i]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = BOULDER_SEED
 	var attempts := 0
-	while _boulders.size() < BOULDER_COUNT and attempts < 5000:
+	var total := BOULDER_COUNT + IRON_BOULDER_COUNT + COAL_BOULDER_COUNT
+	# The list is filled in order: plain boulders first (so they keep their places when
+	# ore boulders are added), then iron, then coal.
+	while _boulders.size() < total and attempts < 5000:
 		attempts += 1
 		var c := Vector2i(rng.randi_range(1, COLS - 2), rng.randi_range(1, ROWS - 2))
 		var ok := true
@@ -154,6 +166,9 @@ static func boulders() -> Array[Vector2i]:
 				if is_wall(n) or tree_cells.has(n) or _boulder_set.has(n):
 					ok = false
 		if ok:
+			var index := _boulders.size()
+			_boulder_kinds[c] = "stone" if index < BOULDER_COUNT \
+				else ("iron" if index < BOULDER_COUNT + IRON_BOULDER_COUNT else "coal")
 			_boulders.append(c)
 			_boulder_set[c] = true
 	return _boulders

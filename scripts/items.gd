@@ -17,6 +17,10 @@ const ITEMS := {
 	"rabbit_meat": {"name": "Rabbit Meat", "max_stack": 10},
 	"bone": {"name": "Bone", "max_stack": 20},
 	"fur": {"name": "Fur", "max_stack": 20},
+	"iron": {"name": "Iron Ore", "max_stack": 20},
+	"coal": {"name": "Coal", "max_stack": 20},
+	"diamond": {"name": "Diamond", "max_stack": 10},
+	"flint": {"name": "Flint", "max_stack": 20},
 }
 
 

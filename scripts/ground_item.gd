@@ -10,6 +10,15 @@ const WOOD := Color("#d2a96a")
 const TWIG := Color("#7d5a35")
 const LEAF := Color("#4f9a45")
 const MEAT := Color("#b5523b")
+const IRON_RUST := Color("#b5653a")
+const IRON_GLINT := Color("#e0a070")
+const COAL := Color("#2b2d31")
+const COAL_LIGHT := Color("#5a5d65")
+const DIAMOND := Color("#6fe0f2")
+const DIAMOND_LIGHT := Color("#e2fcff")
+const DIAMOND_DARK := Color("#3aa9c0")
+const FLINT := Color("#4b5661")
+const FLINT_LIGHT := Color("#90a1b0")
 const BONE_LIGHT := Color("#f0e6d0")
 const BONE_SHADE := Color("#c9bca1")
 const FUR := Color("#a8896a")
@@ -54,6 +63,117 @@ const FLOWER_MIDDLE := [
 
 # Per item: pixel size and colour layers (drawn back to front).
 const ART := {
+	"iron": {
+		"size": Vector2i(8, 6),
+		"layers": [
+			{"color": ROCK, "mask": [
+				"..####..",
+				".######.",
+				"########",
+				"########",
+				".######.",
+				"..####..",
+			]},
+			{"color": ROCK_SHADE, "mask": [
+				"........",
+				"........",
+				"......##",
+				".....###",
+				"..#####.",
+				"..###...",
+			]},
+			{"color": IRON_RUST, "mask": [
+				"........",
+				".#..#...",
+				"...#..#.",
+				".#...#..",
+				"....#...",
+				"........",
+			]},
+			{"color": IRON_GLINT, "mask": [
+				"........",
+				"........",
+				"...#....",
+				"........",
+				"........",
+				"........",
+			]},
+		],
+	},
+	"coal": {
+		"size": Vector2i(7, 6),
+		"layers": [
+			{"color": COAL, "mask": [
+				"..###..",
+				".#####.",
+				"#######",
+				"#######",
+				".#####.",
+				"..###..",
+			]},
+			{"color": COAL_LIGHT, "mask": [
+				"..#....",
+				".##....",
+				"#......",
+				".......",
+				".......",
+				".......",
+			]},
+		],
+	},
+	"diamond": {
+		"size": Vector2i(7, 7),
+		"layers": [
+			{"color": DIAMOND_DARK, "mask": [
+				".......",
+				".......",
+				".......",
+				"#######",
+				".#####.",
+				"..###..",
+				"...#...",
+			]},
+			{"color": DIAMOND, "mask": [
+				"..###..",
+				".#####.",
+				"#######",
+				".......",
+				".......",
+				".......",
+				".......",
+			]},
+			{"color": DIAMOND_LIGHT, "mask": [
+				"..#....",
+				".#.....",
+				"#.#....",
+				".......",
+				".......",
+				".......",
+				".......",
+			]},
+		],
+	},
+	"flint": {
+		"size": Vector2i(7, 6),
+		"layers": [
+			{"color": FLINT, "mask": [
+				"...#...",
+				"..###..",
+				".#####.",
+				"#######",
+				".######",
+				"..###..",
+			]},
+			{"color": FLINT_LIGHT, "mask": [
+				"...#...",
+				"..#....",
+				".#.....",
+				".......",
+				".......",
+				".......",
+			]},
+		],
+	},
 	"bone": {
 		"size": Vector2i(8, 4),
 		"layers": [

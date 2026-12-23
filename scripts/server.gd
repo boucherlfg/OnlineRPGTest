@@ -18,6 +18,8 @@ const LOGS_PER_TREE := 2
 const BOULDER_HP := 4           # hits to break a boulder
 const BOULDER_REGROW_TIME := 90.0
 const ROCKS_PER_BOULDER := 3
+const FLINT_CHANCE := 0.35       # a plain boulder sometimes drops a piece of flint when destroyed
+const DIAMOND_CHANCE := 0.12     # a coal boulder rarely hides a diamond
 const PLANT_REGROW_TIME := 120.0  # picked plants and flowers grow back after this
 const RABBIT_COUNT := 16
 const RABBIT_LEASH := 400.0         # 10 tiles ("10 m"): a rabbit never strays farther than this from its spawn point
@@ -420,10 +422,29 @@ func _hit_boulder(id: int, cell: Vector2i) -> void:
 	print(players[id]["name"], " broke a boulder")
 	if _broadcast_possible():
 		Net.boulder_broken.rpc(cell)
-	_drop_around(cell, "rock", ROCKS_PER_BOULDER)
+	_drop_boulder_loot(cell)
 	for pid in players:  # anyone else breaking it stops
 		if players[pid]["chop_cell"] == cell and players[pid]["chop_kind"] == "boulder":
 			_stop_chopping(players[pid])
+
+
+## What a broken boulder leaves behind, by kind:
+## plain: 3 rocks, sometimes flint; iron-rich: 2 rocks + 2-3 iron;
+## coal-rich: 2 rocks + 2-3 coal, rarely a diamond.
+func _drop_boulder_loot(cell: Vector2i) -> void:
+	match WorldMap.boulder_kind(cell):
+		"iron":
+			_drop_around(cell, "rock", 2)
+			_drop_around(cell, "iron", randi_range(2, 3))
+		"coal":
+			_drop_around(cell, "rock", 2)
+			_drop_around(cell, "coal", randi_range(2, 3))
+			if randf() < DIAMOND_CHANCE:
+				_drop_around(cell, "diamond", 1)
+		_:
+			_drop_around(cell, "rock", ROCKS_PER_BOULDER)
+			if randf() < FLINT_CHANCE:
+				_drop_around(cell, "flint", 1)
 
 
 func _update_boulder_regrowth(delta: float) -> void:
