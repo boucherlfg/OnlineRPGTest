@@ -28,6 +28,10 @@ signal slot_move_requested(peer_id: int, from: int, to: int)
 signal drop_requested(peer_id: int, slot: int, target: Vector2)
 signal pickup_requested(peer_id: int, item_id: int)
 signal notice_received(text: String)
+signal pick_plant_requested(peer_id: int, plant_id: int)
+signal plant_picked_received(plant_id: int)
+signal plant_regrown_received(plant_id: int)
+signal plants_synced(picked: Array)
 signal state_received(state: Dictionary)
 signal chat_received(peer_id: int, text: String)
 
@@ -206,3 +210,28 @@ func boulder_regrown(cell: Vector2i) -> void:
 @rpc("authority", "call_remote", "reliable")
 func boulders_sync(broken: Array) -> void:
 	boulders_synced.emit(broken)
+
+
+## Client -> server: walk to a plant or flower in the meadow and pick it.
+@rpc("any_peer", "call_remote", "reliable")
+func pick_plant(plant_id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	pick_plant_requested.emit(multiplayer.get_remote_sender_id(), plant_id)
+
+
+## Server -> clients: a plant/flower was picked / has grown back.
+@rpc("authority", "call_remote", "reliable")
+func plant_picked(plant_id: int) -> void:
+	plant_picked_received.emit(plant_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func plant_regrown(plant_id: int) -> void:
+	plant_regrown_received.emit(plant_id)
+
+
+## Server -> one joining client: the plants/flowers that are currently picked.
+@rpc("authority", "call_remote", "reliable")
+func plants_sync(picked: Array) -> void:
+	plants_synced.emit(picked)

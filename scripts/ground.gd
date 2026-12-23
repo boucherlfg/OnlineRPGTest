@@ -1,37 +1,38 @@
 extends Node2D
-## Static ground decoration: grass base, lighter/darker patches, tufts and a
-## few flowers. Purely visual (no collision). Placed with a fixed seed so every
-## client sees the same meadow.
+## Static ground decoration drawn from the shared meadow layout (scripts/meadow.gd):
+## grass base, lighter/darker patches, tufts and flowers. Some plants and
+## flowers are pickable; those the server says are picked are simply not drawn
+## until they grow back.
 ##
 ## The decoration is split into square chunks, each its own canvas item, so
 ## the renderer can skip every chunk that is off screen. (One big item makes
 ## the renderer walk all of its tens of thousands of rectangles every frame.)
+## Picking or regrowing something only redraws the chunk(s) it sits in.
 
 const WorldMap = preload("res://scripts/world_map.gd")
+const Meadow = preload("res://scripts/meadow.gd")
 
-const SEED := 7342
-const PX := 4  # pixel-art grid size
 const CHUNK := 320  # chunk edge in pixels (8 tiles)
 
-const BASE := Color("#3d6b38")
-const LIGHT := Color("#4a7e42")
-const DARK := Color("#335c31")
-const TUFT_LIGHT := Color("#72ad5c")
-const TUFT_DARK := Color("#285026")
-const FLOWERS := [Color("#f4f1e6"), Color("#f2d24b"), Color("#e8739b"), Color("#9ab8f0")]
 
-
-## One square of the ground: just replays the rectangles assigned to it.
+## One square of the ground: replays the rectangles assigned to it, skipping
+## the ones that belong to a picked plant/flower.
 class Chunk extends Node2D:
 	var rects: Array[Rect2] = []
 	var colors := PackedColorArray()
+	var ids := PackedInt32Array()  # pickable id per rectangle, or -1 for plain decoration
+	var picked: Dictionary  # shared with Ground
 
 	func _draw() -> void:
 		for i in rects.size():
+			if ids[i] >= 0 and picked.has(ids[i]):
+				continue
 			draw_rect(rects[i], colors[i])
 
 
+var picked := {}  # ids of picked plants/flowers (not drawn)
 var _chunks := {}  # Vector2i -> Chunk
+var _id_chunks := {}  # pickable id -> Array of the chunks holding its rectangles
 
 
 func _ready() -> void:
@@ -41,58 +42,55 @@ func _ready() -> void:
 		add_child(chunk)
 
 
-func _snap(v: float) -> float:
-	return floorf(v / PX) * PX
-
-
-func _add(rect: Rect2, color: Color) -> void:
+func _add(rect: Rect2, color: Color, id := -1) -> void:
 	var key := Vector2i(int(floorf(rect.position.x / CHUNK)), int(floorf(rect.position.y / CHUNK)))
 	if not _chunks.has(key):
-		_chunks[key] = Chunk.new()
+		var fresh := Chunk.new()
+		fresh.picked = picked
+		_chunks[key] = fresh
 	var chunk: Chunk = _chunks[key]
 	chunk.rects.append(rect)
 	chunk.colors.append(color)
+	chunk.ids.append(id)
+	if id >= 0:
+		if not _id_chunks.has(id):
+			_id_chunks[id] = []
+		if not _id_chunks[id].has(chunk):
+			_id_chunks[id].append(chunk)
 
 
 func _generate() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = SEED
 	var size := WorldMap.SIZE
-	var area := size.x * size.y / (1280.0 * 1280.0)  # decoration density follows the map area
-
 	# Grass base, one rectangle per chunk (drawn first, so it sits underneath).
 	for cy in int(ceilf(size.y / CHUNK)):
 		for cx in int(ceilf(size.x / CHUNK)):
 			var origin := Vector2(cx * CHUNK, cy * CHUNK)
-			_add(Rect2(origin, Vector2(minf(CHUNK, size.x - origin.x), minf(CHUNK, size.y - origin.y))), BASE)
+			_add(Rect2(origin, Vector2(minf(CHUNK, size.x - origin.x), minf(CHUNK, size.y - origin.y))), Meadow.BASE)
+	var meadow := Meadow.visual()
+	for patch in meadow["patches"]:
+		_add(patch[0], patch[1])
+	for shape in meadow["shapes"]:
+		for part in shape["rects"]:
+			_add(part[0], part[1], shape["id"])
 
-	# Blobby patches of lighter and darker grass built from 8px blocks.
-	for i in int(70 * area):
-		var centre := Vector2(rng.randf_range(0, size.x), rng.randf_range(0, size.y))
-		var radius := rng.randf_range(28.0, 90.0)
-		var colour := LIGHT if i % 3 != 0 else DARK
-		var step := PX * 2
-		for gx in range(-int(radius), int(radius), step):
-			for gy in range(-int(radius * 0.7), int(radius * 0.7), step):
-				var p := Vector2(gx, gy)
-				# squash vertically for a flatter, ground-hugging shape
-				var d := Vector2(p.x, p.y / 0.7).length() / radius
-				if d < 1.0 and rng.randf() < (1.15 - d):
-					var pos := Vector2(_snap(centre.x + gx), _snap(centre.y + gy))
-					if Rect2(Vector2.ZERO, size).has_point(pos):
-						_add(Rect2(pos, Vector2(step, step)), colour)
 
-	# Grass tufts: three little blades.
-	for i in int(260 * area):
-		var base := Vector2(_snap(rng.randf_range(8, size.x - 8)), _snap(rng.randf_range(12, size.y - 4)))
-		var c := TUFT_LIGHT if rng.randf() < 0.65 else TUFT_DARK
-		_add(Rect2(base + Vector2(-PX, -2 * PX), Vector2(PX, 2 * PX)), c)
-		_add(Rect2(base + Vector2(0, -3 * PX), Vector2(PX, 3 * PX)), c)
-		_add(Rect2(base + Vector2(PX, -2 * PX), Vector2(PX, 2 * PX)), c)
+func is_picked(id: int) -> bool:
+	return picked.has(id)
 
-	# Flowers.
-	for i in int(45 * area):
-		var p := Vector2(_snap(rng.randf_range(8, size.x - 8)), _snap(rng.randf_range(8, size.y - 8)))
-		var c: Color = FLOWERS[rng.randi() % FLOWERS.size()]
-		_add(Rect2(p, Vector2(PX, PX)), c)
-		_add(Rect2(p + Vector2(PX / 2.0, PX), Vector2(PX / 2.0, PX)), TUFT_DARK)
+
+## Hide (picked) or show (grown back) one plant/flower.
+func set_picked(id: int, is_picked: bool) -> void:
+	if is_picked:
+		picked[id] = true
+	else:
+		picked.erase(id)
+	for chunk in _id_chunks.get(id, []):
+		chunk.queue_redraw()
+
+
+## Make exactly `picked_ids` the picked ones (used when joining).
+func reset_picked(picked_ids: Array) -> void:
+	for id in picked.keys():
+		set_picked(id, false)
+	for id in picked_ids:
+		set_picked(id, true)

@@ -9,12 +9,82 @@ const BARK := Color("#6b4a2b")
 const WOOD := Color("#d2a96a")
 const TWIG := Color("#7d5a35")
 const LEAF := Color("#4f9a45")
+const PLANT := Color("#5fa84a")
+const PLANT_TIP := Color("#b4e590")
+const STEM := Color("#3f7a35")
+const FLOWER_CENTRE := Color("#e8b53a")
 const ROCK := Color("#8b8f94")
 const ROCK_SHADE := Color("#656970")
 const ROCK_LIGHT := Color("#b9bdc2")
 
+# Shared flower shapes (5x7): stem + leaf, petals, centre.
+const FLOWER_STEM := [
+	".....",
+	".....",
+	".....",
+	"..#..",
+	".##..",
+	"..##.",
+	"..#..",
+]
+const FLOWER_PETALS := [
+	".###.",
+	"#####",
+	".###.",
+	".....",
+	".....",
+	".....",
+	".....",
+]
+const FLOWER_MIDDLE := [
+	".....",
+	"..#..",
+	".....",
+	".....",
+	".....",
+	".....",
+	".....",
+]
+
 # Per item: pixel size and colour layers (drawn back to front).
 const ART := {
+	"plant": {
+		"size": Vector2i(7, 6),
+		"layers": [
+			{"color": PLANT, "mask": [
+				"...#...",
+				".#.#.#.",
+				".#.#.#.",
+				".#####.",
+				"..###..",
+				"..###..",
+			]},
+			{"color": PLANT_TIP, "mask": [
+				"...#...",
+				".#...#.",
+				".......",
+				".......",
+				".......",
+				".......",
+			]},
+		],
+	},
+	"flower_white": {"size": Vector2i(5, 7), "layers": [
+		{"color": STEM, "mask": FLOWER_STEM},
+		{"color": Color("#f4f1e6"), "mask": FLOWER_PETALS},
+		{"color": FLOWER_CENTRE, "mask": FLOWER_MIDDLE}]},
+	"flower_yellow": {"size": Vector2i(5, 7), "layers": [
+		{"color": STEM, "mask": FLOWER_STEM},
+		{"color": Color("#f2d24b"), "mask": FLOWER_PETALS},
+		{"color": Color("#b8731a"), "mask": FLOWER_MIDDLE}]},
+	"flower_pink": {"size": Vector2i(5, 7), "layers": [
+		{"color": STEM, "mask": FLOWER_STEM},
+		{"color": Color("#e8739b"), "mask": FLOWER_PETALS},
+		{"color": FLOWER_CENTRE, "mask": FLOWER_MIDDLE}]},
+	"flower_blue": {"size": Vector2i(5, 7), "layers": [
+		{"color": STEM, "mask": FLOWER_STEM},
+		{"color": Color("#9ab8f0"), "mask": FLOWER_PETALS},
+		{"color": FLOWER_CENTRE, "mask": FLOWER_MIDDLE}]},
 	"log": {
 		"size": Vector2i(10, 5),
 		"layers": [

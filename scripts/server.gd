@@ -4,6 +4,7 @@ extends Node
 
 const WorldMap = preload("res://scripts/world_map.gd")
 const Items = preload("res://scripts/items.gd")
+const Meadow = preload("res://scripts/meadow.gd")
 
 const SPEED := 220.0
 const MAX_NAME_LENGTH := 16
@@ -17,6 +18,7 @@ const LOGS_PER_TREE := 2
 const BOULDER_HP := 4           # hits to break a boulder
 const BOULDER_REGROW_TIME := 90.0
 const ROCKS_PER_BOULDER := 3
+const PLANT_REGROW_TIME := 120.0  # picked plants and flowers grow back after this
 const PICKUP_RADIUS := 26.0     # how close you must be to take a pile you clicked
 const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
 const BRANCH_FIRST_MIN := 20.0      # nothing sheds sooner than this after the server starts, a
@@ -30,13 +32,14 @@ const DROP_MIN_DISTANCE := 56.0  # dropped items land this far from you (not on 
 const DROP_MAX_DISTANCE := 96.0  # ...and no farther than this
 
 # peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
-# null), "chop_kind" ("tree" or "boulder"), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
+# null), "pickup_plant" (meadow id or null), "chop_kind" ("tree" or "boulder"), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
 # null or {"item", "count"})}
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
 var _regrow := {}   # felled tree cell -> seconds until it regrows
 var _boulder_hp := {}      # intact boulder cell -> hits left
 var _boulder_regrow := {}  # broken boulder cell -> seconds until it is back
+var _plant_regrow := {}    # picked plant/flower id (see Meadow) -> seconds until it grows back
 var _branch_timer := {}  # standing tree cell -> seconds until it sheds a branch
 var _items := {}    # ground item id -> {"item", "count", "pos", "age"}
 var _next_item_id := 1
@@ -67,6 +70,7 @@ func _ready() -> void:
 	Net.slot_move_requested.connect(_on_slot_move)
 	Net.drop_requested.connect(_on_drop)
 	Net.pickup_requested.connect(_on_pickup)
+	Net.pick_plant_requested.connect(_on_pick_plant)
 	print("Server listening on port ", Net.server_port())
 
 
@@ -92,11 +96,13 @@ func _on_join(id: int, player_name: String) -> void:
 		"chop_timer": 0.0,
 		"chopping": false,
 		"pickup_item": null,
+		"pickup_plant": null,
 		"inventory": _empty_inventory(),
 	}
 	Net.inventory.rpc_id(id, players[id]["inventory"])
 	Net.trees_sync.rpc_id(id, _regrow.keys())
 	Net.boulders_sync.rpc_id(id, _boulder_regrow.keys())
+	Net.plants_sync.rpc_id(id, _plant_regrow.keys())
 	var ground := {}
 	for item_id in _items:
 		var it: Dictionary = _items[item_id]
@@ -113,6 +119,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 func _stop_chopping(p: Dictionary) -> void:
 	p["pickup_item"] = null  # any new order also cancels a pending pickup
+	p["pickup_plant"] = null
 	p["chop_cell"] = null
 	p["chopping"] = false
 	p["chop_timer"] = 0.0
@@ -232,8 +239,10 @@ func _physics_process(delta: float) -> void:
 		_advance(players[id], SPEED * delta)
 		_update_chopping(id, delta)
 		_update_pickup(id)
+		_update_plant_pickup(id)
 	_update_regrowth(delta)
 	_update_boulder_regrowth(delta)
+	_update_plants(delta)
 	_update_items(delta)
 	_update_branches(delta)
 	_tick += 1
@@ -474,6 +483,61 @@ func _on_pickup(id: int, item_id: int) -> void:
 	_stop_chopping(p)
 	p["path"] = path
 	p["pickup_item"] = item_id
+
+
+## The player clicked a plant or flower in the meadow: walk to it and pick it.
+func _on_pick_plant(id: int, plant_id: int) -> void:
+	var pickables := Meadow.pickables()
+	if not players.has(id) or plant_id < 0 or plant_id >= pickables.size() or _plant_regrow.has(plant_id):
+		return
+	var p: Dictionary = players[id]
+	var plant_pos: Vector2 = pickables[plant_id]["pos"]
+	var from := WorldMap.world_to_cell(p["pos"])
+	var to := WorldMap.nearest_open(WorldMap.world_to_cell(plant_pos))
+	var path := _astar.get_point_path(from, to)
+	if path.is_empty():
+		return  # unreachable
+	if path.size() > 1:
+		path.remove_at(0)
+	path.append(plant_pos)  # finish right on it
+	_stop_chopping(p)
+	p["path"] = path
+	p["pickup_plant"] = plant_id
+
+
+func _update_plant_pickup(id: int) -> void:
+	var p: Dictionary = players[id]
+	if p["pickup_plant"] == null:
+		return
+	var plant_id: int = p["pickup_plant"]
+	if _plant_regrow.has(plant_id):  # someone else got there first
+		p["pickup_plant"] = null
+		return
+	var plant: Dictionary = Meadow.pickables()[plant_id]
+	if p["pos"].distance_to(plant["pos"]) > PICKUP_RADIUS:
+		if p["path"].is_empty():
+			p["pickup_plant"] = null  # stopped short: give up
+		return
+	p["pickup_plant"] = null
+	var inv: Array = p["inventory"]
+	if not _has_room(inv, plant["item"]):
+		Net.notice.rpc_id(id, "Inventory full")
+		return
+	_add_item(inv, plant["item"], 1)
+	Net.inventory.rpc_id(id, inv)
+	_plant_regrow[plant_id] = PLANT_REGROW_TIME
+	print(p["name"], " picked a ", plant["item"])
+	if _broadcast_possible():
+		Net.plant_picked.rpc(plant_id)
+
+
+func _update_plants(delta: float) -> void:
+	for plant_id in _plant_regrow.keys():
+		_plant_regrow[plant_id] -= delta
+		if _plant_regrow[plant_id] <= 0.0:
+			_plant_regrow.erase(plant_id)
+			if _broadcast_possible():
+				Net.plant_regrown.rpc(plant_id)
 
 
 func _update_pickup(id: int) -> void:

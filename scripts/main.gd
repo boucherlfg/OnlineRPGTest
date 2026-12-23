@@ -9,6 +9,7 @@ const GroundItem = preload("res://scripts/ground_item.gd")
 const Items = preload("res://scripts/items.gd")
 const InventorySlot = preload("res://scripts/inventory_slot.gd")
 const Ground = preload("res://scripts/ground.gd")
+const Meadow = preload("res://scripts/meadow.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
@@ -43,6 +44,7 @@ var _play_button: Button
 var _status_label: Label
 var _hud: Label
 var _camera: Camera2D
+var _ground: Node2D  # the Ground (plants/flowers can be picked)
 var _chat_bar: HBoxContainer
 var _chat_edit: LineEdit
 
@@ -56,7 +58,8 @@ func _ready() -> void:
 	# pin the map to one side when the screen is wider than the map.
 	_camera.position = WorldMap.SIZE / 2.0
 	add_child(_camera)
-	add_child(Ground.new())
+	_ground = Ground.new()
+	add_child(_ground)
 	_spawn_trees()
 	_spawn_boulders()
 	_build_welcome()
@@ -79,9 +82,13 @@ func _ready() -> void:
 	Net.item_updated_received.connect(_on_item_updated)
 	Net.inventory_received.connect(_on_inventory)
 	Net.notice_received.connect(_on_notice)
+	Net.plant_picked_received.connect(func(id: int) -> void: _ground.set_picked(id, true))
+	Net.plant_regrown_received.connect(func(id: int) -> void: _ground.set_picked(id, false))
+	Net.plants_synced.connect(func(picked: Array) -> void: _ground.reset_picked(picked))
 
 
 ## What a tap at this world point would act on: {"kind": "pile", "id": int},
+## {"kind": "plant", "id": int} (a plant or flower in the meadow),
 ## {"kind": "tree", "cell": Vector2i}, {"kind": "boulder", "cell": Vector2i},
 ## or {} if it would just be a move. Piles win; between a tree and a boulder
 ## the one in front (lower on screen) wins. The tap handler and the cursor
@@ -93,6 +100,9 @@ func _interactable_at(point: Vector2) -> Dictionary:
 	var tree: Variant = _tree_at(point)
 	var boulder: Variant = _boulder_at(point)
 	if tree == null and boulder == null:
+		var plant := Meadow.pickable_near(point, 16.0, _ground.picked)
+		if plant >= 0:
+			return {"kind": "plant", "id": plant}
 		return {}
 	var tree_y: float = _tree_nodes[tree].position.y if tree != null else -INF
 	var boulder_y: float = _boulder_nodes[boulder].position.y if boulder != null else -INF
@@ -684,6 +694,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					Net.chop_tree.rpc_id(1, thing["cell"])
 				"boulder":
 					Net.break_boulder.rpc_id(1, thing["cell"])
+				"plant":
+					Net.pick_plant.rpc_id(1, thing["id"])
 				_:
 					Net.move_to.rpc_id(1, target)
 
@@ -708,7 +720,7 @@ func _process(delta: float) -> void:
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	_update_cursor()
 	if playing:
-		_hud.text = "%d online - tap to move, tap a tree to chop it, a boulder to break it, items to pick them up" % shown.size()
+		_hud.text = "%d online" % shown.size()
 	queue_redraw()
 
 

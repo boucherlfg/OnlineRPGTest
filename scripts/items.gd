@@ -9,6 +9,11 @@ const ITEMS := {
 	"log": {"name": "Log", "max_stack": 20},
 	"branch": {"name": "Branch", "max_stack": 20},
 	"rock": {"name": "Rock", "max_stack": 20},
+	"plant": {"name": "Plant", "max_stack": 20},
+	"flower_white": {"name": "White Flower", "max_stack": 20},
+	"flower_yellow": {"name": "Yellow Flower", "max_stack": 20},
+	"flower_pink": {"name": "Pink Flower", "max_stack": 20},
+	"flower_blue": {"name": "Blue Flower", "max_stack": 20},
 }
 
 
