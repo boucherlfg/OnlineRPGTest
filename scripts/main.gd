@@ -618,6 +618,14 @@ func _toggle_crafting() -> void:
 	_crafting.visible = not _crafting.visible
 	if _crafting.visible:
 		_crafting.refresh(_inventory)
+		_update_nearby_stations()
+
+
+## Which stations are within reach of my character right now (the server checks again).
+func _update_nearby_stations() -> void:
+	var my_id := multiplayer.get_unique_id() if playing else -1
+	if _crafting.visible and shown.has(my_id):
+		_crafting.set_nearby(Structures.nearby_kinds(WorldMap.objects(), shown[my_id]))
 
 
 ## 10-slot inventory bar, bottom-right (see _layout_inventory for placement).
@@ -999,6 +1007,7 @@ func _process(delta: float) -> void:
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	_update_cursor()
 	_update_ghost()
+	_update_nearby_stations()
 	_update_rabbits(delta)
 	if playing:
 		_hud.text = "%d online" % shown.size()

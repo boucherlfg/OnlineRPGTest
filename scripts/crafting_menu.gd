@@ -8,11 +8,14 @@ signal close_requested
 
 const Items = preload("res://scripts/items.gd")
 const Recipes = preload("res://scripts/recipes.gd")
+const Structures = preload("res://scripts/structures.gd")
 
 const GOOD := Color("#8fe388")
 const BAD := Color("#ff8a80")
 
-var _rows := {}  # recipe id -> {"button": Button, "needs": {item: Label}}
+var _rows := {}  # recipe id -> {"button": Button, "needs": {item: Label}, "station": Label}
+var _inventory: Array = []
+var _nearby: Array = []  # kinds of stations within reach of the player
 
 
 func _ready() -> void:
@@ -92,6 +95,11 @@ func _build_row(recipe: Dictionary) -> Control:
 	name_label.add_theme_font_size_override("font_size", 26)
 	info.add_child(name_label)
 
+	var station_label := Label.new()  # "Crafting Table nearby" (green) / "Needs a Crafting Table nearby" (red)
+	station_label.add_theme_font_size_override("font_size", 20)
+	station_label.visible = recipe["station"] != ""
+	info.add_child(station_label)
+
 	var needs := {}
 	var ingredients := HBoxContainer.new()
 	ingredients.add_theme_constant_override("separation", 18)
@@ -115,14 +123,27 @@ func _build_row(recipe: Dictionary) -> Control:
 	button.pressed.connect(func() -> void: craft_requested.emit(recipe_id))
 	box.add_child(button)
 
-	_rows[recipe_id] = {"button": button, "needs": needs}
+	_rows[recipe_id] = {"button": button, "needs": needs, "station": station_label}
 	return row
 
 
 ## Update every row from the player's inventory (an array of null / {item, count}).
 func refresh(inventory: Array) -> void:
+	_inventory = inventory
+	_update_rows()
+
+
+## Tell the menu which kinds of station are within reach right now.
+func set_nearby(kinds: Array) -> void:
+	if kinds.size() == _nearby.size() and kinds.all(func(k: String) -> bool: return k in _nearby):
+		return  # unchanged
+	_nearby = kinds.duplicate()
+	_update_rows()
+
+
+func _update_rows() -> void:
 	var have := {}
-	for slot in inventory:
+	for slot in _inventory:
 		if slot != null:
 			have[slot["item"]] = have.get(slot["item"], 0) + slot["count"]
 	for recipe in Recipes.RECIPES:
@@ -135,4 +156,11 @@ func refresh(inventory: Array) -> void:
 			label.text = "%d/%d" % [got, need]
 			label.add_theme_color_override("font_color", GOOD if got >= need else BAD)
 			affordable = affordable and got >= need
-		row["button"].disabled = not affordable
+		var station: String = recipe["station"]
+		var at_station := station == "" or station in _nearby
+		if station != "":
+			var station_name := Items.display_name(Structures.item_for_kind(station))
+			var label: Label = row["station"]
+			label.text = "%s nearby" % station_name if at_station else Structures.needs_text(station)
+			label.add_theme_color_override("font_color", GOOD if at_station else BAD)
+		row["button"].disabled = not (affordable and at_station)

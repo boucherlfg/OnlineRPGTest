@@ -5,6 +5,11 @@ extends RefCounted
 ## Each map tile can hold one *floor* (walkable) and one *object* (a wall or a
 ## station: solid). See WorldMap.set_floor / set_object for the shared state.
 
+const WorldMap = preload("res://scripts/world_map.gd")
+const ItemsScript = preload("res://scripts/items.gd")
+
+const STATION_REACH := 130.0  # a station counts as "nearby" within this many pixels (about 3 tiles)
+
 const KINDS := {
 	"floor": {"item": "wood_floor", "solid": false},
 	"wall": {"item": "stone_wall", "solid": true},
@@ -28,3 +33,19 @@ static func item_for_kind(kind: String) -> String:
 
 static func is_solid(kind: String) -> bool:
 	return KINDS[kind]["solid"]
+
+
+## The kinds of built object within STATION_REACH of `pos`, e.g. ["crafting_table"].
+## `objects` is WorldMap.objects() (cell -> kind).
+static func nearby_kinds(objects: Dictionary, pos: Vector2) -> Array:
+	var kinds := []
+	for cell in objects:
+		if objects[cell] not in kinds and WorldMap.cell_center(cell).distance_to(pos) <= STATION_REACH:
+			kinds.append(objects[cell])
+	return kinds
+
+
+## "Needs a Crafting Table nearby" / "Needs an Anvil nearby".
+static func needs_text(kind: String) -> String:
+	var name: String = ItemsScript.display_name(item_for_kind(kind))
+	return "Needs %s %s nearby" % ["an" if name[0] in "AEIOU" else "a", name]

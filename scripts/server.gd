@@ -684,6 +684,10 @@ func _on_craft(id: int, recipe_id: String) -> void:
 	if recipe.is_empty():
 		return
 	var p: Dictionary = players[id]
+	var station: String = recipe["station"]
+	if station != "" and station not in Structures.nearby_kinds(WorldMap.objects(), p["pos"]):
+		Net.notice.rpc_id(id, Structures.needs_text(station))
+		return
 	var inv: Array = p["inventory"].duplicate(true)
 	for item in recipe["inputs"]:
 		if not _take_from_inventory(inv, item, recipe["inputs"][item]):
