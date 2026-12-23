@@ -3,17 +3,18 @@ extends RefCounted
 ## pathfinding and by the client for drawing.
 
 const CELL := 40
-const COLS := 32
-const ROWS := 32
+const COLS := 64
+const ROWS := 64
 const SIZE := Vector2(COLS * CELL, ROWS * CELL)
 # Walls in cell coordinates (x, y, width, height). None for now; the map is
 # an open field with trees.
 const WALLS: Array[Rect2i] = []
 
 
-const TREE_COUNT := 48
+# Counts are scaled with the map area (48 trees / 14 boulders per 32x32 tiles).
+const TREE_COUNT := 192
 const TREE_SEED := 20261222
-const BOULDER_COUNT := 14
+const BOULDER_COUNT := 56
 const BOULDER_SEED := 7301
 
 static var _trees: Array[Vector2i] = []
