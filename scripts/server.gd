@@ -14,7 +14,7 @@ const TREE_HP := 3             # axe hits to fell a tree
 const CHOP_INTERVAL := 0.9     # seconds per hit
 const REGROW_TIME := 45.0      # seconds until a felled tree regrows
 const LOGS_PER_TREE := 2
-const PICKUP_RADIUS := 26.0
+const PICKUP_RADIUS := 26.0     # how close you must be to take a pile you clicked
 const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
 const BRANCH_FIRST_MIN := 20.0      # nothing sheds sooner than this after the server starts, a
 const BRANCH_FIRST_MAX := 60.0      # player joins an empty server, or (for one tree) it regrows
@@ -25,16 +25,15 @@ const BRANCH_RADIUS_MAX := 100.0    # ...and no farther
 const MAX_GROUND_BRANCHES := 40     # cap so the forest floor can't fill up
 const DROP_MIN_DISTANCE := 56.0  # dropped items land this far from you (not on your feet)...
 const DROP_MAX_DISTANCE := 96.0  # ...and no farther than this
-const DROPPER_PICKUP_DELAY := 1.5  # seconds before you can pick your own drop back up
 
 # peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
-# null), "chop_timer", "chopping", "inventory" (Items.SLOTS entries, each
+# null), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
 # null or {"item", "count"})}
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
 var _regrow := {}   # felled tree cell -> seconds until it regrows
 var _branch_timer := {}  # standing tree cell -> seconds until it sheds a branch
-var _items := {}    # ground item id -> {"item", "count", "pos", "age", "dropper"}
+var _items := {}    # ground item id -> {"item", "count", "pos", "age"}
 var _next_item_id := 1
 var _astar: AStarGrid2D
 var _tick := 0
@@ -59,6 +58,7 @@ func _ready() -> void:
 	Net.chop_requested.connect(_on_chop)
 	Net.slot_move_requested.connect(_on_slot_move)
 	Net.drop_requested.connect(_on_drop)
+	Net.pickup_requested.connect(_on_pickup)
 	print("Server listening on port ", Net.server_port())
 
 
@@ -82,6 +82,7 @@ func _on_join(id: int, player_name: String) -> void:
 		"chop_cell": null,
 		"chop_timer": 0.0,
 		"chopping": false,
+		"pickup_item": null,
 		"inventory": _empty_inventory(),
 	}
 	Net.inventory.rpc_id(id, players[id]["inventory"])
@@ -101,6 +102,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _stop_chopping(p: Dictionary) -> void:
+	p["pickup_item"] = null  # any new order also cancels a pending pickup
 	p["chop_cell"] = null
 	p["chopping"] = false
 	p["chop_timer"] = 0.0
@@ -176,7 +178,7 @@ func _on_drop(id: int, slot: int, target: Vector2) -> void:
 		landing = WorldMap.cell_center(cell)
 	inv[slot] = null
 	Net.inventory.rpc_id(id, inv)
-	_spawn_item(stack["item"], stack["count"], landing, id)
+	_spawn_item(stack["item"], stack["count"], landing)
 	print(players[id]["name"], " dropped ", stack["count"], " ", stack["item"])
 
 
@@ -206,6 +208,7 @@ func _physics_process(delta: float) -> void:
 	for id in players:
 		_advance(players[id], SPEED * delta)
 		_update_chopping(id, delta)
+		_update_pickup(id)
 	_update_regrowth(delta)
 	_update_items(delta)
 	_update_branches(delta)
@@ -312,7 +315,7 @@ func _drop_logs(tree: Vector2i) -> void:
 	for i in LOGS_PER_TREE:
 		var cell: Vector2i = spots[i] if i < spots.size() else tree
 		var pos := WorldMap.cell_center(cell) + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 10.0))
-		_spawn_item("log", 1, pos, -1)
+		_spawn_item("log", 1, pos)
 
 
 ## Standing trees drop a branch on the ground around them every now and then.
@@ -353,43 +356,80 @@ func _shed_branch(tree: Vector2i) -> void:
 			continue  # don't land inside another tree
 		if _broadcast_possible():
 			Net.tree_hit.rpc(tree, _tree_hp[tree])  # the tree shakes as the branch falls
-		_spawn_item("branch", 1, pos, -1)
+		_spawn_item("branch", 1, pos)
 		return
 
 
-## Put an item pile on the ground. `dropper` (a peer id, or -1) can't pick it
-## straight back up.
-func _spawn_item(item: String, count: int, pos: Vector2, dropper: int) -> void:
+## Put an item pile on the ground.
+func _spawn_item(item: String, count: int, pos: Vector2) -> void:
 	var item_id := _next_item_id
 	_next_item_id += 1
-	_items[item_id] = {"item": item, "count": count, "pos": pos, "age": 0.0, "dropper": dropper}
+	_items[item_id] = {"item": item, "count": count, "pos": pos, "age": 0.0}
 	if _broadcast_possible():
 		Net.item_spawned.rpc(item_id, item, count, pos)
 
 
-## Players pick items up by walking over them; unclaimed piles expire.
+## Unclaimed piles expire. (Picking up is done by clicking: see _on_pickup.)
 func _update_items(delta: float) -> void:
 	for item_id in _items.keys():
-		var item: Dictionary = _items[item_id]
-		item["age"] += delta
-		for pid in players:
-			var inv: Array = players[pid]["inventory"]
-			if players[pid]["pos"].distance_to(item["pos"]) > PICKUP_RADIUS \
-					or not _has_room(inv, item["item"]) \
-					or (item["dropper"] == pid and item["age"] < DROPPER_PICKUP_DELAY):
-				continue
-			var taken := _add_item(inv, item["item"], item["count"])  # as much as fits
-			item["count"] -= taken
-			Net.inventory.rpc_id(pid, inv)
-			print(players[pid]["name"], " picked up ", taken, " ", item["item"])
-			if item["count"] > 0 and _broadcast_possible():
-				Net.item_updated.rpc(item_id, item["count"])
-			break
-		if item["count"] > 0 and item["age"] < LOG_LIFETIME:
-			continue
-		_items.erase(item_id)
+		_items[item_id]["age"] += delta
+		if _items[item_id]["age"] >= LOG_LIFETIME:
+			_remove_item(item_id)
+
+
+func _remove_item(item_id: int) -> void:
+	_items.erase(item_id)
+	if _broadcast_possible():
+		Net.item_removed.rpc(item_id)
+
+
+## The player clicked a pile: walk to it, and take it on arrival.
+func _on_pickup(id: int, item_id: int) -> void:
+	if not players.has(id) or not _items.has(item_id):
+		return
+	var p: Dictionary = players[id]
+	var item_pos: Vector2 = _items[item_id]["pos"]
+	var from := WorldMap.world_to_cell(p["pos"])
+	var to := WorldMap.nearest_open(WorldMap.world_to_cell(item_pos))
+	var path := _astar.get_point_path(from, to)
+	if path.is_empty():
+		return  # unreachable
+	if path.size() > 1:
+		path.remove_at(0)
+	path.append(item_pos)  # finish exactly on the pile
+	_stop_chopping(p)
+	p["path"] = path
+	p["pickup_item"] = item_id
+
+
+func _update_pickup(id: int) -> void:
+	var p: Dictionary = players[id]
+	if p["pickup_item"] == null:
+		return
+	var item_id: int = p["pickup_item"]
+	if not _items.has(item_id):  # taken by someone else or expired
+		p["pickup_item"] = null
+		return
+	var item: Dictionary = _items[item_id]
+	if p["pos"].distance_to(item["pos"]) > PICKUP_RADIUS:
+		if p["path"].is_empty():
+			p["pickup_item"] = null  # stopped short (blocked): give up
+		return
+	p["pickup_item"] = null
+	var inv: Array = p["inventory"]
+	if not _has_room(inv, item["item"]):
+		Net.notice.rpc_id(id, "Inventory full")
+		return
+	var taken := _add_item(inv, item["item"], item["count"])  # as much as fits
+	item["count"] -= taken
+	Net.inventory.rpc_id(id, inv)
+	print(p["name"], " picked up ", taken, " ", item["item"])
+	if item["count"] > 0:  # inventory filled up part-way
+		Net.notice.rpc_id(id, "Inventory full")
 		if _broadcast_possible():
-			Net.item_removed.rpc(item_id)
+			Net.item_updated.rpc(item_id, item["count"])
+	else:
+		_remove_item(item_id)
 
 
 func _empty_inventory() -> Array:

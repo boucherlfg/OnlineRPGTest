@@ -21,6 +21,8 @@ signal items_synced(items: Dictionary)
 signal inventory_received(slots: Array)
 signal slot_move_requested(peer_id: int, from: int, to: int)
 signal drop_requested(peer_id: int, slot: int, target: Vector2)
+signal pickup_requested(peer_id: int, item_id: int)
+signal notice_received(text: String)
 signal state_received(state: Dictionary)
 signal chat_received(peer_id: int, text: String)
 
@@ -155,3 +157,17 @@ func drop_item(slot: int, target: Vector2) -> void:
 	if not multiplayer.is_server():
 		return
 	drop_requested.emit(multiplayer.get_remote_sender_id(), slot, target)
+
+
+## Client -> server: walk to a pile on the ground and pick it up.
+@rpc("any_peer", "call_remote", "reliable")
+func pickup_item(item_id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	pickup_requested.emit(multiplayer.get_remote_sender_id(), item_id)
+
+
+## Server -> one client: a short message for that player ("Inventory full").
+@rpc("authority", "call_remote", "reliable")
+func notice(text: String) -> void:
+	notice_received.emit(text)

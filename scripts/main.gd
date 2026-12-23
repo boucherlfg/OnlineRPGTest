@@ -71,6 +71,17 @@ func _ready() -> void:
 	Net.items_synced.connect(_on_items_synced)
 	Net.item_updated_received.connect(_on_item_updated)
 	Net.inventory_received.connect(_on_inventory)
+	Net.notice_received.connect(_on_notice)
+
+
+## A pointing hand while hovering a pile you can click (mouse only).
+func _update_cursor() -> void:
+	var over_pile := false
+	if playing and not _log_nodes.is_empty():
+		var over_ui: bool = (_inv_bar.visible and _inv_bar.get_global_rect().has_point(_pointer)) \
+			or (_chat_bar.visible and _chat_bar.get_global_rect().has_point(_pointer))
+		over_pile = not over_ui and _item_at(_to_world(_pointer)) != null
+	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if over_pile else Input.CURSOR_ARROW)
 
 
 ## Follow `focus`, keeping the map in view. On an axis where the screen is
@@ -162,6 +173,24 @@ func _clear_logs() -> void:
 	for item in _log_nodes.values():
 		item.queue_free()
 	_log_nodes.clear()
+
+
+## The ground pile under a screen-space-independent world point, if any.
+func _item_at(point: Vector2) -> Variant:
+	var best: Variant = null
+	var best_d := 30.0  # forgiving for fingers
+	for id in _log_nodes:
+		var d: float = _log_nodes[id].position.distance_to(point + Vector2(0, 6))
+		if d < best_d:
+			best = id
+			best_d = d
+	return best
+
+
+func _on_notice(text: String) -> void:
+	var my_id := multiplayer.get_unique_id()
+	if _chars.has(my_id):
+		_chars[my_id].popup(text)
 
 
 ## The standing tree under a tap, if any (taps on the leaves count too).
@@ -566,8 +595,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Rect2(Vector2.ZERO, WorldMap.SIZE).has_point(target):
 			_marker = target
 			_marker_time = 0.6
+			var pile: Variant = _item_at(target)
 			var tree: Variant = _tree_at(target)
-			if tree != null:
+			if pile != null:
+				Net.pickup_item.rpc_id(1, pile)
+			elif tree != null:
 				Net.chop_tree.rpc_id(1, tree)
 			else:
 				Net.move_to.rpc_id(1, target)
@@ -590,8 +622,9 @@ func _process(delta: float) -> void:
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
+	_update_cursor()
 	if playing:
-		_hud.text = "%d online - tap to move, tap a tree to chop it" % shown.size()
+		_hud.text = "%d online - tap to move, tap a tree to chop it, tap items to pick them up" % shown.size()
 	queue_redraw()
 
 
