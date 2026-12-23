@@ -81,14 +81,35 @@ func _ready() -> void:
 	Net.notice_received.connect(_on_notice)
 
 
-## A pointing hand while hovering a pile you can click (mouse only).
+## What a tap at this world point would act on: {"kind": "pile", "id": int},
+## {"kind": "tree", "cell": Vector2i}, {"kind": "boulder", "cell": Vector2i},
+## or {} if it would just be a move. Piles win; between a tree and a boulder
+## the one in front (lower on screen) wins. The tap handler and the cursor
+## both use this, so what the cursor promises is what the tap does.
+func _interactable_at(point: Vector2) -> Dictionary:
+	var pile: Variant = _item_at(point)
+	if pile != null:
+		return {"kind": "pile", "id": pile}
+	var tree: Variant = _tree_at(point)
+	var boulder: Variant = _boulder_at(point)
+	if tree == null and boulder == null:
+		return {}
+	var tree_y: float = _tree_nodes[tree].position.y if tree != null else -INF
+	var boulder_y: float = _boulder_nodes[boulder].position.y if boulder != null else -INF
+	if tree_y >= boulder_y:
+		return {"kind": "tree", "cell": tree}
+	return {"kind": "boulder", "cell": boulder}
+
+
+## A pointing hand while hovering anything a click would act on: piles,
+## standing trees, intact boulders (mouse only; touch screens have no cursor).
 func _update_cursor() -> void:
-	var over_pile := false
-	if playing and not _log_nodes.is_empty():
+	var interactive := false
+	if playing:
 		var over_ui: bool = (_inv_bar.visible and _inv_bar.get_global_rect().has_point(_pointer)) \
 			or (_chat_bar.visible and _chat_bar.get_global_rect().has_point(_pointer))
-		over_pile = not over_ui and _item_at(_to_world(_pointer)) != null
-	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if over_pile else Input.CURSOR_ARROW)
+		interactive = not over_ui and not _interactable_at(_to_world(_pointer)).is_empty()
+	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if interactive else Input.CURSOR_ARROW)
 
 
 ## Follow `focus`, keeping the map in view. On an axis where the screen is
@@ -304,6 +325,7 @@ func _build_welcome() -> void:
 	box.add_child(_name_edit)
 	_play_button = Button.new()
 	_play_button.text = "Play"
+	_play_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_play_button.custom_minimum_size = Vector2(0, 88)
 	_play_button.add_theme_font_size_override("font_size", 32)
 	_play_button.pressed.connect(_on_play)
@@ -342,6 +364,7 @@ func _build_welcome() -> void:
 	_chat_bar.add_child(_chat_edit)
 	var send := Button.new()
 	send.text = "Send"
+	send.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	send.custom_minimum_size = Vector2(140, 0)
 	send.add_theme_font_size_override("font_size", UI_FONT)
 	send.pressed.connect(_send_chat)
@@ -396,6 +419,7 @@ func _build_inventory(layer: CanvasLayer) -> void:
 		slot.selected.connect(_select_slot)
 		slot.dropped_outside.connect(_on_slot_dropped_outside)
 		slot.custom_minimum_size = Vector2(SLOT, SLOT)
+		slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND  # click to select, drag to move
 		slot.add_theme_stylebox_override("panel", style)
 		_slots.append(slot)
 		_inv_bar.add_child(slot)
@@ -652,21 +676,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Rect2(Vector2.ZERO, WorldMap.SIZE).has_point(target):
 			_marker = target
 			_marker_time = 0.6
-			var pile: Variant = _item_at(target)
-			var tree: Variant = _tree_at(target)
-			var boulder: Variant = _boulder_at(target)
-			if pile != null:
-				Net.pickup_item.rpc_id(1, pile)
-			elif tree != null or boulder != null:
-				# Both under the tap: the one in front (lower on screen) wins.
-				var tree_y: float = _tree_nodes[tree].position.y if tree != null else -INF
-				var boulder_y: float = _boulder_nodes[boulder].position.y if boulder != null else -INF
-				if tree_y >= boulder_y:
-					Net.chop_tree.rpc_id(1, tree)
-				else:
-					Net.break_boulder.rpc_id(1, boulder)
-			else:
-				Net.move_to.rpc_id(1, target)
+			var thing := _interactable_at(target)
+			match thing.get("kind", ""):
+				"pile":
+					Net.pickup_item.rpc_id(1, thing["id"])
+				"tree":
+					Net.chop_tree.rpc_id(1, thing["cell"])
+				"boulder":
+					Net.break_boulder.rpc_id(1, thing["cell"])
+				_:
+					Net.move_to.rpc_id(1, target)
 
 
 func _process(delta: float) -> void:
