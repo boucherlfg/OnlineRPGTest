@@ -16,7 +16,9 @@ const REGROW_TIME := 45.0      # seconds until a felled tree regrows
 const LOGS_PER_TREE := 2
 const PICKUP_RADIUS := 26.0
 const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
-const BRANCH_INTERVAL_MIN := 60.0   # a standing tree sheds a branch every 60-180 s
+const BRANCH_FIRST_MIN := 20.0      # nothing sheds sooner than this after the server starts, a
+const BRANCH_FIRST_MAX := 60.0      # player joins an empty server, or (for one tree) it regrows
+const BRANCH_INTERVAL_MIN := 60.0   # after that, a standing tree sheds a branch every 60-180 s
 const BRANCH_INTERVAL_MAX := 180.0
 const BRANCH_RADIUS_MIN := 48.0     # lands this far from the trunk...
 const BRANCH_RADIUS_MAX := 100.0    # ...and no farther
@@ -42,7 +44,7 @@ func _ready() -> void:
 	_astar = WorldMap.make_astar()
 	for cell in WorldMap.trees():
 		_tree_hp[cell] = TREE_HP
-		_branch_timer[cell] = randf_range(BRANCH_INTERVAL_MIN * 0.3, BRANCH_INTERVAL_MAX)  # staggered
+		_branch_timer[cell] = _initial_branch_delay()
 	var peer := WebSocketMultiplayerPeer.new()
 	var err := peer.create_server(Net.server_port())
 	if err != OK:
@@ -70,6 +72,8 @@ func _on_join(id: int, player_name: String) -> void:
 	player_name = player_name.strip_edges().left(MAX_NAME_LENGTH)
 	if player_name.is_empty():
 		player_name = "Player%d" % (id % 1000)
+	if players.is_empty():
+		_reset_branch_timers()  # nobody was here: the forest starts quiet again
 	players[id] = {
 		"name": player_name,
 		"pos": WorldMap.cell_center(_random_open_cell()),
@@ -287,7 +291,7 @@ func _update_regrowth(delta: float) -> void:
 			continue
 		_regrow.erase(tree)
 		_tree_hp[tree] = TREE_HP
-		_branch_timer[tree] = randf_range(BRANCH_INTERVAL_MIN, BRANCH_INTERVAL_MAX)
+		_branch_timer[tree] = randf_range(BRANCH_FIRST_MIN, BRANCH_FIRST_MAX)
 		WorldMap.set_tree_alive(tree, true)
 		_astar.set_point_solid(tree, true)
 		if _broadcast_possible():
@@ -313,11 +317,24 @@ func _drop_logs(tree: Vector2i) -> void:
 
 ## Standing trees drop a branch on the ground around them every now and then.
 func _update_branches(delta: float) -> void:
+	if players.is_empty():
+		return  # nobody around: nothing sheds, so the ground doesn't fill up unseen
 	for tree in _tree_hp.keys():  # standing trees only
 		_branch_timer[tree] -= delta
 		if _branch_timer[tree] <= 0.0:
 			_branch_timer[tree] = randf_range(BRANCH_INTERVAL_MIN, BRANCH_INTERVAL_MAX)
 			_shed_branch(tree)
+
+
+func _reset_branch_timers() -> void:
+	for tree in _tree_hp.keys():
+		_branch_timer[tree] = _initial_branch_delay()
+
+
+## First shed of a tree: never before BRANCH_FIRST_MIN, then spread over the
+## first few minutes so branches trickle in instead of all appearing at once.
+func _initial_branch_delay() -> float:
+	return randf_range(BRANCH_FIRST_MIN, BRANCH_INTERVAL_MAX)
 
 
 func _shed_branch(tree: Vector2i) -> void:
