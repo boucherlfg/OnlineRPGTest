@@ -25,9 +25,12 @@ const BRANCH_FIRST_MIN := 20.0      # nothing sheds sooner than this after the s
 const BRANCH_FIRST_MAX := 60.0      # player joins an empty server, or (for one tree) it regrows
 const BRANCH_INTERVAL_MIN := 60.0   # after that, a standing tree sheds a branch every 60-180 s
 const BRANCH_INTERVAL_MAX := 180.0
-const BRANCH_RADIUS_MIN := 48.0     # lands this far from the trunk...
-const BRANCH_RADIUS_MAX := 100.0    # ...and no farther
 const MAX_GROUND_BRANCHES := 40     # cap so the forest floor can't fill up
+const ROCK_INTERVAL_MIN := 30.0     # a standing boulder sheds a rock every 30-90 s
+const ROCK_INTERVAL_MAX := 90.0
+const MAX_GROUND_ROCKS := 40        # same idea for rocks
+const SHED_RADIUS_MIN := 48.0       # shed items land this far from the trunk/boulder...
+const SHED_RADIUS_MAX := 100.0      # ...and no farther
 const DROP_MIN_DISTANCE := 56.0  # dropped items land this far from you (not on your feet)...
 const DROP_MAX_DISTANCE := 96.0  # ...and no farther than this
 
@@ -41,6 +44,7 @@ var _boulder_hp := {}      # intact boulder cell -> hits left
 var _boulder_regrow := {}  # broken boulder cell -> seconds until it is back
 var _plant_regrow := {}    # picked plant/flower id (see Meadow) -> seconds until it grows back
 var _branch_timer := {}  # standing tree cell -> seconds until it sheds a branch
+var _rock_timer := {}    # standing boulder cell -> seconds until it sheds a rock
 var _items := {}    # ground item id -> {"item", "count", "pos", "age"}
 var _next_item_id := 1
 var _astar: AStarGrid2D
@@ -51,6 +55,7 @@ func _ready() -> void:
 	_astar = WorldMap.make_astar()
 	for cell in WorldMap.boulders():
 		_boulder_hp[cell] = BOULDER_HP
+		_rock_timer[cell] = _initial_rock_delay()
 	for cell in WorldMap.trees():
 		_tree_hp[cell] = TREE_HP
 		_branch_timer[cell] = _initial_branch_delay()
@@ -85,7 +90,7 @@ func _on_join(id: int, player_name: String) -> void:
 	if player_name.is_empty():
 		player_name = "Player%d" % (id % 1000)
 	if players.is_empty():
-		_reset_branch_timers()  # nobody was here: the forest starts quiet again
+		_reset_shed_timers()  # nobody was here: the world starts quiet again
 	players[id] = {
 		"name": player_name,
 		"pos": WorldMap.cell_center(_random_open_cell()),
@@ -245,6 +250,7 @@ func _physics_process(delta: float) -> void:
 	_update_plants(delta)
 	_update_items(delta)
 	_update_branches(delta)
+	_update_rocks(delta)
 	_tick += 1
 	if _tick % SEND_EVERY_N_TICKS == 0 and not players.is_empty():
 		var state := {}
@@ -395,6 +401,7 @@ func _update_boulder_regrowth(delta: float) -> void:
 			continue
 		_boulder_regrow.erase(cell)
 		_boulder_hp[cell] = BOULDER_HP
+		_rock_timer[cell] = randf_range(BRANCH_FIRST_MIN, BRANCH_FIRST_MAX)
 		WorldMap.set_boulder_alive(cell, true)
 		_astar.set_point_solid(cell, true)
 		if _broadcast_possible():
@@ -409,12 +416,27 @@ func _update_branches(delta: float) -> void:
 		_branch_timer[tree] -= delta
 		if _branch_timer[tree] <= 0.0:
 			_branch_timer[tree] = randf_range(BRANCH_INTERVAL_MIN, BRANCH_INTERVAL_MAX)
-			_shed_branch(tree)
+			if _shed_item(tree, "branch", MAX_GROUND_BRANCHES) and _broadcast_possible():
+				Net.tree_hit.rpc(tree, _tree_hp[tree])  # the tree shakes as the branch falls
 
 
-func _reset_branch_timers() -> void:
+## Standing boulders drop a rock on the ground around them now and then.
+func _update_rocks(delta: float) -> void:
+	if players.is_empty():
+		return
+	for cell in _boulder_hp.keys():  # intact boulders only
+		_rock_timer[cell] -= delta
+		if _rock_timer[cell] <= 0.0:
+			_rock_timer[cell] = randf_range(ROCK_INTERVAL_MIN, ROCK_INTERVAL_MAX)
+			if _shed_item(cell, "rock", MAX_GROUND_ROCKS) and _broadcast_possible():
+				Net.boulder_hit.rpc(cell, _boulder_hp[cell])  # the boulder shakes as the rock falls
+
+
+func _reset_shed_timers() -> void:
 	for tree in _tree_hp.keys():
 		_branch_timer[tree] = _initial_branch_delay()
+	for cell in _boulder_hp.keys():
+		_rock_timer[cell] = _initial_rock_delay()
 
 
 ## First shed of a tree: never before BRANCH_FIRST_MIN, then spread over the
@@ -423,24 +445,30 @@ func _initial_branch_delay() -> float:
 	return randf_range(BRANCH_FIRST_MIN, BRANCH_INTERVAL_MAX)
 
 
-func _shed_branch(tree: Vector2i) -> void:
+## Same for a boulder's first rock: not before BRANCH_FIRST_MIN, spread out.
+func _initial_rock_delay() -> float:
+	return randf_range(BRANCH_FIRST_MIN, ROCK_INTERVAL_MAX)
+
+
+## Drop one `item` on a free tile in the ring around `origin_cell`, unless
+## `cap` of them already lie on the ground. Returns whether one was dropped.
+func _shed_item(origin_cell: Vector2i, item: String, cap: int) -> bool:
 	var on_ground := 0
 	for item_id in _items:
-		if _items[item_id]["item"] == "branch":
+		if _items[item_id]["item"] == item:
 			on_ground += 1
-	if on_ground >= MAX_GROUND_BRANCHES:
-		return
-	var origin := WorldMap.cell_center(tree)
-	for attempt in 8:  # find a free spot in the ring around the trunk
-		var pos := origin + Vector2.from_angle(randf() * TAU) * randf_range(BRANCH_RADIUS_MIN, BRANCH_RADIUS_MAX)
+	if on_ground >= cap:
+		return false
+	var origin := WorldMap.cell_center(origin_cell)
+	for attempt in 8:  # find a free spot in the ring
+		var pos := origin + Vector2.from_angle(randf() * TAU) * randf_range(SHED_RADIUS_MIN, SHED_RADIUS_MAX)
 		if pos.x < 8.0 or pos.y < 8.0 or pos.x > WorldMap.SIZE.x - 8.0 or pos.y > WorldMap.SIZE.y - 8.0:
 			continue
 		if WorldMap.is_blocked(WorldMap.world_to_cell(pos)):
-			continue  # don't land inside another tree
-		if _broadcast_possible():
-			Net.tree_hit.rpc(tree, _tree_hp[tree])  # the tree shakes as the branch falls
-		_spawn_item("branch", 1, pos)
-		return
+			continue  # don't land inside a tree or boulder
+		_spawn_item(item, 1, pos)
+		return true
+	return false
 
 
 ## Put an item pile on the ground.
