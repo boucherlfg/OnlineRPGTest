@@ -9,6 +9,9 @@ const BARK := Color("#6b4a2b")
 const WOOD := Color("#d2a96a")
 const TWIG := Color("#7d5a35")
 const LEAF := Color("#4f9a45")
+const ROCK := Color("#8b8f94")
+const ROCK_SHADE := Color("#656970")
+const ROCK_LIGHT := Color("#b9bdc2")
 
 # Per item: pixel size and colour layers (drawn back to front).
 const ART := {
@@ -28,6 +31,35 @@ const ART := {
 				"##........",
 				"##........",
 				"..........",
+			]},
+		],
+	},
+	"rock": {
+		"size": Vector2i(8, 6),
+		"layers": [
+			{"color": ROCK, "mask": [
+				"..####..",
+				".######.",
+				"########",
+				"########",
+				".######.",
+				"..####..",
+			]},
+			{"color": ROCK_SHADE, "mask": [
+				"........",
+				"........",
+				"......##",
+				".....###",
+				"..#####.",
+				"..###...",
+			]},
+			{"color": ROCK_LIGHT, "mask": [
+				"........",
+				".##.....",
+				"##......",
+				"........",
+				"........",
+				"........",
 			]},
 		],
 	},

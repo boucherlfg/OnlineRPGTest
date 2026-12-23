@@ -9,6 +9,8 @@ const H := 16
 const PIXEL := 4.0  # screen pixels per sprite pixel
 const BOB_SPEED := 6.5  # walk bob rate (hops/s = BOB_SPEED / PI)
 const BOB_HEIGHT := 5.0
+const ATTACK_PERIOD := 0.9  # seconds between hits (matches the server)
+const DASH_DISTANCE := 20.0
 const BODY_Y := -8.0  # sprite centre relative to the node (feet end up below it)
 const TOP := BODY_Y - H * PIXEL / 2.0  # y of the top of the sprite
 const FEET := BODY_Y + H * PIXEL / 2.0
@@ -133,42 +135,21 @@ const SHIRT := ["#d64545", "#3f7fd9", "#3fae5a", "#e0b83a", "#9b59d0", "#e07b3a"
 const PANTS := ["#2d3a5a", "#4a4a4a", "#6b4a2b", "#3b6b4a", "#7a7a7a", "#222222"]
 const SHOES := ["#1c1c1c", "#6b3a1e", "#e8e8e8", "#b03030"]
 
-const AXE_MASKS := {
-	"handle": [
-		"......",
-		"..#...",
-		"..#...",
-		"..#...",
-		"..#...",
-		"..#...",
-		"..#...",
-		"..#...",
-	],
-	"head": [
-		"..###.",
-		"..####",
-		"..###.",
-		"......",
-		"......",
-		"......",
-		"......",
-		"......",
-	],
-}
-
 static var _textures := {}
 
 var player_name := ""
 var is_me := false
 var moving := false
 var chopping := false
+var attack_target: Variant = null  # Vector2: world position of what is being attacked
 
 var _body: Node2D
 var _bubble: Label
 var _bubble_time := 0.0
 var _t := 0.0
 var _walk_grace := 0.0
-var _axe: Node2D
+var _attack_time := 0.0
+var _was_chopping := false
 
 
 static func _texture(part: String) -> ImageTexture:
@@ -181,19 +162,6 @@ static func _texture(part: String) -> ImageTexture:
 					img.set_pixel(x, y, Color.WHITE)
 		_textures[part] = ImageTexture.create_from_image(img)
 	return _textures[part]
-
-
-static func _axe_texture(part: String) -> ImageTexture:
-	var key := "axe_" + part
-	if not _textures.has(key):
-		var rows: Array = AXE_MASKS[part]
-		var img := Image.create(6, 8, false, Image.FORMAT_RGBA8)
-		for y in 8:
-			for x in 6:
-				if rows[y][x] == "#":
-					img.set_pixel(x, y, Color.WHITE)
-		_textures[key] = ImageTexture.create_from_image(img)
-	return _textures[key]
 
 
 ## Deterministic outfit for a peer id.
@@ -223,19 +191,6 @@ func setup(id: int, display_name: String) -> void:
 		s.scale = Vector2(PIXEL, PIXEL)
 		s.modulate = look[part]
 		_body.add_child(s)
-	# Axe held in the right hand; only visible (and swinging) while chopping.
-	_axe = Node2D.new()
-	_axe.position = Vector2(14, 14)
-	_axe.visible = false
-	_body.add_child(_axe)
-	for part in ["handle", "head"]:
-		var a := Sprite2D.new()
-		a.texture = _axe_texture(part)
-		a.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		a.offset = Vector2(0.5, -3.5)  # pivot at the bottom of the handle
-		a.scale = Vector2(3, 3)
-		a.modulate = Color("#8a5a2b") if part == "handle" else Color("#b8c0c8")
-		_axe.add_child(a)
 	_bubble = Label.new()
 	_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_bubble.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -296,19 +251,39 @@ func _process(delta: float) -> void:
 		_walk_grace = 0.2
 	else:
 		_walk_grace = maxf(_walk_grace - delta, 0.0)
-	_axe.visible = chopping
-	if chopping:
-		_axe.rotation = -0.4 + sin(_t * 8.0) * 0.9
+	# Attack: dash towards the target, timed so the impact lands on the hit.
+	var lunge := Vector2.ZERO
+	if chopping and attack_target != null:
+		if not _was_chopping:
+			_attack_time = 0.0
+		_attack_time += delta
+		var direction: Vector2 = (attack_target - position).normalized()
+		lunge = direction * DASH_DISTANCE * _lunge_amount(fposmod(_attack_time, ATTACK_PERIOD) / ATTACK_PERIOD)
+	_was_chopping = chopping
 	var bob := 0.0
 	if _walk_grace > 0.0 and not chopping:
 		bob = -absf(sin(_t * BOB_SPEED)) * BOB_HEIGHT
-	_body.position = Vector2(0, BODY_Y + bob)
+	_body.position = Vector2(0, BODY_Y + bob) + lunge
 	if _bubble_time > 0.0:
 		_bubble_time -= delta
 		if _bubble_time <= 0.0:
 			_bubble.hide()
 		else:
 			_bubble.position = Vector2(-_bubble.size.x / 2.0, TOP - 30.0 - _bubble.size.y)
+
+
+## 0 = standing, 1 = at full stretch. Over one attack period: hold the
+## impact briefly, recoil back, wait, wind up a little, then dash forward.
+func _lunge_amount(phase: float) -> float:
+	if phase < 0.22:  # return from the last hit
+		return 1.0 - ease(phase / 0.22, 0.4)
+	if phase < 0.70:  # idle
+		return 0.0
+	if phase < 0.88:  # wind up: lean away from the target
+		return -0.25 * ease((phase - 0.70) / 0.18, 2.0)
+	if phase < 0.95:  # the dash
+		return lerpf(-0.25, 1.0, ease((phase - 0.88) / 0.07, 0.5))
+	return 1.0  # impact
 
 
 func _draw() -> void:

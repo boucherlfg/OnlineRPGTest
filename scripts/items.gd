@@ -8,6 +8,7 @@ const SLOTS := 10
 const ITEMS := {
 	"log": {"name": "Log", "max_stack": 20},
 	"branch": {"name": "Branch", "max_stack": 20},
+	"rock": {"name": "Rock", "max_stack": 20},
 }
 
 

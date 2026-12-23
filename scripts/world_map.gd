@@ -13,9 +13,13 @@ const WALLS: Array[Rect2i] = []
 
 const TREE_COUNT := 48
 const TREE_SEED := 20261222
+const BOULDER_COUNT := 14
+const BOULDER_SEED := 7301
 
 static var _trees: Array[Vector2i] = []
 static var _tree_set := {}
+static var _boulders: Array[Vector2i] = []
+static var _boulder_set := {}
 
 
 static func is_wall(cell: Vector2i) -> bool:
@@ -40,9 +44,23 @@ static func set_tree_alive(cell: Vector2i, alive: bool) -> void:
 		_tree_set.erase(cell)
 
 
-## Cells that cannot be walked on (walls and standing trees).
+static func is_boulder(cell: Vector2i) -> bool:
+	boulders()
+	return _boulder_set.has(cell)
+
+
+## Mark a boulder as intact (true) or broken (false).
+static func set_boulder_alive(cell: Vector2i, alive: bool) -> void:
+	boulders()
+	if alive:
+		_boulder_set[cell] = true
+	else:
+		_boulder_set.erase(cell)
+
+
+## Cells that cannot be walked on (walls, standing trees, intact boulders).
 static func is_blocked(cell: Vector2i) -> bool:
-	return is_wall(cell) or is_tree(cell)
+	return is_wall(cell) or is_tree(cell) or is_boulder(cell)
 
 
 ## Every tree position (including felled ones). Standing trees: is_tree().
@@ -110,3 +128,31 @@ static func nearest_open(cell: Vector2i) -> Vector2i:
 				best_d = d
 				best = c
 	return best
+
+
+## Every boulder position (including broken ones), scattered with a fixed seed
+## like the trees. Each stands alone, clear of walls, trees and other boulders.
+## Uses the full seeded tree list (not the live "standing" set), so the layout
+## never depends on what has been chopped down when it is first computed.
+static func boulders() -> Array[Vector2i]:
+	if not _boulders.is_empty():
+		return _boulders
+	var tree_cells := {}
+	for t in trees():
+		tree_cells[t] = true
+	var rng := RandomNumberGenerator.new()
+	rng.seed = BOULDER_SEED
+	var attempts := 0
+	while _boulders.size() < BOULDER_COUNT and attempts < 5000:
+		attempts += 1
+		var c := Vector2i(rng.randi_range(1, COLS - 2), rng.randi_range(1, ROWS - 2))
+		var ok := true
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				var n := c + Vector2i(dx, dy)
+				if is_wall(n) or tree_cells.has(n) or _boulder_set.has(n):
+					ok = false
+		if ok:
+			_boulders.append(c)
+			_boulder_set[c] = true
+	return _boulders

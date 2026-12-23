@@ -10,6 +10,11 @@ signal join_requested(peer_id: int, player_name: String)
 signal move_requested(peer_id: int, target: Vector2)
 signal chat_requested(peer_id: int, text: String)
 signal chop_requested(peer_id: int, cell: Vector2i)
+signal break_requested(peer_id: int, cell: Vector2i)
+signal boulder_hit_received(cell: Vector2i, hp: int)
+signal boulder_broken_received(cell: Vector2i)
+signal boulder_regrown_received(cell: Vector2i)
+signal boulders_synced(broken: Array)
 signal tree_hit_received(cell: Vector2i, hp: int)
 signal tree_felled_received(cell: Vector2i)
 signal tree_grown_received(cell: Vector2i)
@@ -171,3 +176,33 @@ func pickup_item(item_id: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func notice(text: String) -> void:
 	notice_received.emit(text)
+
+
+## Client -> server: walk to a boulder and break it.
+@rpc("any_peer", "call_remote", "reliable")
+func break_boulder(cell: Vector2i) -> void:
+	if not multiplayer.is_server():
+		return
+	break_requested.emit(multiplayer.get_remote_sender_id(), cell)
+
+
+## Server -> clients: a boulder was hit (hp left) / broken / came back.
+@rpc("authority", "call_remote", "reliable")
+func boulder_hit(cell: Vector2i, hp: int) -> void:
+	boulder_hit_received.emit(cell, hp)
+
+
+@rpc("authority", "call_remote", "reliable")
+func boulder_broken(cell: Vector2i) -> void:
+	boulder_broken_received.emit(cell)
+
+
+@rpc("authority", "call_remote", "reliable")
+func boulder_regrown(cell: Vector2i) -> void:
+	boulder_regrown_received.emit(cell)
+
+
+## Server -> one joining client: the boulders that are currently broken.
+@rpc("authority", "call_remote", "reliable")
+func boulders_sync(broken: Array) -> void:
+	boulders_synced.emit(broken)

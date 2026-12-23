@@ -4,6 +4,7 @@ extends Node2D
 const WorldMap = preload("res://scripts/world_map.gd")
 const Character = preload("res://scripts/character.gd")
 const TreeSprite = preload("res://scripts/tree.gd")
+const BoulderSprite = preload("res://scripts/boulder.gd")
 const GroundItem = preload("res://scripts/ground_item.gd")
 const Items = preload("res://scripts/items.gd")
 const InventorySlot = preload("res://scripts/inventory_slot.gd")
@@ -19,6 +20,7 @@ var targets := {}  # peer_id -> {"pos": Vector2, "name": String} from the server
 var shown := {}    # peer_id -> interpolated position being drawn
 var _chars := {}   # peer_id -> Character node
 var _tree_nodes := {}  # tree cell -> TreeSprite
+var _boulder_nodes := {}  # boulder cell -> BoulderSprite
 var _item_totals := {}  # item name -> how many the player carries (for +N popups)
 var _slot_icons: Array[TextureRect] = []
 var _slot_counts: Array[Label] = []
@@ -56,6 +58,7 @@ func _ready() -> void:
 	add_child(_camera)
 	add_child(Ground.new())
 	_spawn_trees()
+	_spawn_boulders()
 	_build_welcome()
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
@@ -66,6 +69,10 @@ func _ready() -> void:
 	Net.tree_felled_received.connect(_on_tree_felled)
 	Net.tree_grown_received.connect(_on_tree_grown)
 	Net.trees_synced.connect(_on_trees_synced)
+	Net.boulder_hit_received.connect(_on_boulder_hit)
+	Net.boulder_broken_received.connect(_on_boulder_broken)
+	Net.boulder_regrown_received.connect(_on_boulder_regrown)
+	Net.boulders_synced.connect(_on_boulders_synced)
 	Net.item_spawned_received.connect(_on_item_spawned)
 	Net.item_removed_received.connect(_on_item_removed)
 	Net.items_synced.connect(_on_items_synced)
@@ -112,6 +119,56 @@ func _spawn_trees() -> void:
 		tree.setup(cell)
 		tree.set_felled(not WorldMap.is_tree(cell))
 		_tree_nodes[cell] = tree
+
+
+func _spawn_boulders() -> void:
+	for cell in WorldMap.boulders():
+		var boulder := BoulderSprite.new()
+		add_child(boulder)
+		boulder.setup(cell)
+		boulder.set_broken(not WorldMap.is_boulder(cell))
+		_boulder_nodes[cell] = boulder
+
+
+func _on_boulder_hit(cell: Vector2i, _hp: int) -> void:
+	if _boulder_nodes.has(cell):
+		_boulder_nodes[cell].hit()
+
+
+func _on_boulder_broken(cell: Vector2i) -> void:
+	WorldMap.set_boulder_alive(cell, false)
+	if _boulder_nodes.has(cell):
+		_boulder_nodes[cell].set_broken(true, true)
+
+
+func _on_boulder_regrown(cell: Vector2i) -> void:
+	WorldMap.set_boulder_alive(cell, true)
+	if _boulder_nodes.has(cell):
+		_boulder_nodes[cell].set_broken(false)
+
+
+## On joining: show exactly the boulders the server says are broken.
+func _on_boulders_synced(broken: Array) -> void:
+	for cell in WorldMap.boulders():
+		WorldMap.set_boulder_alive(cell, true)
+		_boulder_nodes[cell].set_broken(false)
+	for cell in broken:
+		WorldMap.set_boulder_alive(cell, false)
+		_boulder_nodes[cell].set_broken(true)
+
+
+## The intact boulder under a tap, if any.
+func _boulder_at(point: Vector2) -> Variant:
+	var best: Variant = null
+	var best_y := -INF
+	for cell in _boulder_nodes:
+		if not WorldMap.is_boulder(cell):
+			continue
+		var node: Node2D = _boulder_nodes[cell]
+		if Rect2(node.position + Vector2(-26, -40), Vector2(52, 44)).has_point(point) and node.position.y > best_y:
+			best = cell
+			best_y = node.position.y
+	return best
 
 
 func _on_tree_hit(cell: Vector2i, _hp: int) -> void:
@@ -597,10 +654,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			_marker_time = 0.6
 			var pile: Variant = _item_at(target)
 			var tree: Variant = _tree_at(target)
+			var boulder: Variant = _boulder_at(target)
 			if pile != null:
 				Net.pickup_item.rpc_id(1, pile)
-			elif tree != null:
-				Net.chop_tree.rpc_id(1, tree)
+			elif tree != null or boulder != null:
+				# Both under the tap: the one in front (lower on screen) wins.
+				var tree_y: float = _tree_nodes[tree].position.y if tree != null else -INF
+				var boulder_y: float = _boulder_nodes[boulder].position.y if boulder != null else -INF
+				if tree_y >= boulder_y:
+					Net.chop_tree.rpc_id(1, tree)
+				else:
+					Net.break_boulder.rpc_id(1, boulder)
 			else:
 				Net.move_to.rpc_id(1, target)
 
@@ -619,12 +683,13 @@ func _process(delta: float) -> void:
 		_chars[id].position = shown[id]
 		_chars[id].moving = shown[id].distance_to(pos) > 3.0
 		_chars[id].chopping = targets[id].get("chopping", false)
+		_chars[id].attack_target = targets[id].get("target")
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	_update_cursor()
 	if playing:
-		_hud.text = "%d online - tap to move, tap a tree to chop it, tap items to pick them up" % shown.size()
+		_hud.text = "%d online - tap to move, tap a tree to chop it, a boulder to break it, items to pick them up" % shown.size()
 	queue_redraw()
 
 

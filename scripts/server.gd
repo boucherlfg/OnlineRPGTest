@@ -14,6 +14,9 @@ const TREE_HP := 3             # axe hits to fell a tree
 const CHOP_INTERVAL := 0.9     # seconds per hit
 const REGROW_TIME := 45.0      # seconds until a felled tree regrows
 const LOGS_PER_TREE := 2
+const BOULDER_HP := 4           # hits to break a boulder
+const BOULDER_REGROW_TIME := 90.0
+const ROCKS_PER_BOULDER := 3
 const PICKUP_RADIUS := 26.0     # how close you must be to take a pile you clicked
 const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
 const BRANCH_FIRST_MIN := 20.0      # nothing sheds sooner than this after the server starts, a
@@ -27,11 +30,13 @@ const DROP_MIN_DISTANCE := 56.0  # dropped items land this far from you (not on 
 const DROP_MAX_DISTANCE := 96.0  # ...and no farther than this
 
 # peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
-# null), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
+# null), "chop_kind" ("tree" or "boulder"), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
 # null or {"item", "count"})}
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
 var _regrow := {}   # felled tree cell -> seconds until it regrows
+var _boulder_hp := {}      # intact boulder cell -> hits left
+var _boulder_regrow := {}  # broken boulder cell -> seconds until it is back
 var _branch_timer := {}  # standing tree cell -> seconds until it sheds a branch
 var _items := {}    # ground item id -> {"item", "count", "pos", "age"}
 var _next_item_id := 1
@@ -41,6 +46,8 @@ var _tick := 0
 
 func _ready() -> void:
 	_astar = WorldMap.make_astar()
+	for cell in WorldMap.boulders():
+		_boulder_hp[cell] = BOULDER_HP
 	for cell in WorldMap.trees():
 		_tree_hp[cell] = TREE_HP
 		_branch_timer[cell] = _initial_branch_delay()
@@ -56,6 +63,7 @@ func _ready() -> void:
 	Net.move_requested.connect(_on_move)
 	Net.chat_requested.connect(_on_chat)
 	Net.chop_requested.connect(_on_chop)
+	Net.break_requested.connect(_on_break)
 	Net.slot_move_requested.connect(_on_slot_move)
 	Net.drop_requested.connect(_on_drop)
 	Net.pickup_requested.connect(_on_pickup)
@@ -80,6 +88,7 @@ func _on_join(id: int, player_name: String) -> void:
 		"path": PackedVector2Array(),
 		"last_chat": 0,
 		"chop_cell": null,
+		"chop_kind": "tree",
 		"chop_timer": 0.0,
 		"chopping": false,
 		"pickup_item": null,
@@ -87,6 +96,7 @@ func _on_join(id: int, player_name: String) -> void:
 	}
 	Net.inventory.rpc_id(id, players[id]["inventory"])
 	Net.trees_sync.rpc_id(id, _regrow.keys())
+	Net.boulders_sync.rpc_id(id, _boulder_regrow.keys())
 	var ground := {}
 	for item_id in _items:
 		var it: Dictionary = _items[item_id]
@@ -123,11 +133,23 @@ func _on_move(id: int, target: Vector2) -> void:
 
 ## Walk next to a standing tree and start chopping it.
 func _on_chop(id: int, cell: Vector2i) -> void:
-	if not players.has(id) or not _tree_hp.has(cell):
+	if _tree_hp.has(cell):
+		_start_attack(id, cell, "tree")
+
+
+## Walk next to a standing boulder and start breaking it.
+func _on_break(id: int, cell: Vector2i) -> void:
+	if _boulder_hp.has(cell):
+		_start_attack(id, cell, "boulder")
+
+
+## Walk to a free cell next to `cell` and start attacking it (tree or boulder).
+func _start_attack(id: int, cell: Vector2i, kind: String) -> void:
+	if not players.has(id):
 		return
 	var p: Dictionary = players[id]
 	var from := WorldMap.world_to_cell(p["pos"])
-	# Free cells around the tree, nearest to the player first.
+	# Free cells around the target, nearest to the player first.
 	var spots: Array[Vector2i] = []
 	for dx in range(-1, 2):
 		for dy in range(-1, 2):
@@ -148,6 +170,7 @@ func _on_chop(id: int, cell: Vector2i) -> void:
 		_stop_chopping(p)
 		p["path"] = path
 		p["chop_cell"] = cell
+		p["chop_kind"] = kind
 		return
 
 
@@ -210,6 +233,7 @@ func _physics_process(delta: float) -> void:
 		_update_chopping(id, delta)
 		_update_pickup(id)
 	_update_regrowth(delta)
+	_update_boulder_regrowth(delta)
 	_update_items(delta)
 	_update_branches(delta)
 	_tick += 1
@@ -218,6 +242,8 @@ func _physics_process(delta: float) -> void:
 		for id in players:
 			var p: Dictionary = players[id]
 			state[id] = {"pos": p["pos"], "name": p["name"], "chopping": p["chopping"]}
+			if p["chopping"]:  # clients animate a dash towards the target
+				state[id]["target"] = WorldMap.cell_center(p["chop_cell"])
 		Net.send_state.rpc(state)
 
 
@@ -240,22 +266,27 @@ func _update_chopping(id: int, delta: float) -> void:
 	var p: Dictionary = players[id]
 	if p["chop_cell"] == null:
 		return
-	var tree: Vector2i = p["chop_cell"]
-	if not _tree_hp.has(tree):  # felled by someone else meanwhile
+	var target: Vector2i = p["chop_cell"]
+	var kind: String = p["chop_kind"]
+	var standing := _tree_hp.has(target) if kind == "tree" else _boulder_hp.has(target)
+	if not standing:  # felled/broken by someone else meanwhile
 		_stop_chopping(p)
 		return
 	if not p["path"].is_empty():
-		p["chopping"] = false  # still walking to the tree
+		p["chopping"] = false  # still walking to it
 		return
 	var here := WorldMap.world_to_cell(p["pos"])
-	if maxi(absi(here.x - tree.x), absi(here.y - tree.y)) > 1:
+	if maxi(absi(here.x - target.x), absi(here.y - target.y)) > 1:
 		_stop_chopping(p)
 		return
 	p["chopping"] = true
 	p["chop_timer"] += delta
 	if p["chop_timer"] >= CHOP_INTERVAL:
 		p["chop_timer"] -= CHOP_INTERVAL
-		_hit_tree(id, tree)
+		if kind == "tree":
+			_hit_tree(id, target)
+		else:
+			_hit_boulder(id, target)
 
 
 func _hit_tree(id: int, tree: Vector2i) -> void:
@@ -273,7 +304,7 @@ func _hit_tree(id: int, tree: Vector2i) -> void:
 	print(players[id]["name"], " felled a tree")
 	if _broadcast_possible():
 		Net.tree_felled.rpc(tree)
-	_drop_logs(tree)
+	_drop_around(tree, "log", LOGS_PER_TREE)
 	for pid in players:  # anyone else chopping it stops
 		if players[pid]["chop_cell"] == tree:
 			_stop_chopping(players[pid])
@@ -301,21 +332,64 @@ func _update_regrowth(delta: float) -> void:
 			Net.tree_grown.rpc(tree)
 
 
-## Drop logs on free cells around a felled tree.
-func _drop_logs(tree: Vector2i) -> void:
+## Drop `count` single items of `item` on free cells around `origin`
+## (a felled tree drops logs, a broken boulder drops rocks).
+func _drop_around(origin: Vector2i, item: String, count: int) -> void:
 	var spots: Array[Vector2i] = []
 	for dx in range(-1, 2):
 		for dy in range(-1, 2):
-			var n := tree + Vector2i(dx, dy)
+			var n := origin + Vector2i(dx, dy)
 			if (dx != 0 or dy != 0) and n.x >= 0 and n.y >= 0 \
 					and n.x < WorldMap.COLS and n.y < WorldMap.ROWS \
 					and not WorldMap.is_blocked(n):
 				spots.append(n)
 	spots.shuffle()
-	for i in LOGS_PER_TREE:
-		var cell: Vector2i = spots[i] if i < spots.size() else tree
+	for i in count:
+		var cell: Vector2i = spots[i % spots.size()] if not spots.is_empty() else origin
 		var pos := WorldMap.cell_center(cell) + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 10.0))
-		_spawn_item("log", 1, pos)
+		_spawn_item(item, 1, pos)
+
+
+func _hit_boulder(id: int, cell: Vector2i) -> void:
+	var hp: int = _boulder_hp[cell] - 1
+	if hp > 0:
+		_boulder_hp[cell] = hp
+		if _broadcast_possible():
+			Net.boulder_hit.rpc(cell, hp)
+		return
+	# Broken: it stops blocking movement, drops rocks, and comes back later.
+	_boulder_hp.erase(cell)
+	_boulder_regrow[cell] = BOULDER_REGROW_TIME
+	WorldMap.set_boulder_alive(cell, false)
+	_astar.set_point_solid(cell, false)
+	print(players[id]["name"], " broke a boulder")
+	if _broadcast_possible():
+		Net.boulder_broken.rpc(cell)
+	_drop_around(cell, "rock", ROCKS_PER_BOULDER)
+	for pid in players:  # anyone else breaking it stops
+		if players[pid]["chop_cell"] == cell and players[pid]["chop_kind"] == "boulder":
+			_stop_chopping(players[pid])
+
+
+func _update_boulder_regrowth(delta: float) -> void:
+	for cell in _boulder_regrow.keys():
+		_boulder_regrow[cell] -= delta
+		if _boulder_regrow[cell] > 0.0:
+			continue
+		var centre := WorldMap.cell_center(cell)
+		var occupied := false
+		for pid in players:  # don't come back on top of a player
+			if players[pid]["pos"].distance_to(centre) < WorldMap.CELL:
+				occupied = true
+		if occupied:
+			_boulder_regrow[cell] = 3.0
+			continue
+		_boulder_regrow.erase(cell)
+		_boulder_hp[cell] = BOULDER_HP
+		WorldMap.set_boulder_alive(cell, true)
+		_astar.set_point_solid(cell, true)
+		if _broadcast_possible():
+			Net.boulder_regrown.rpc(cell)
 
 
 ## Standing trees drop a branch on the ground around them every now and then.
