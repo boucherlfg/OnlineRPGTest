@@ -32,6 +32,10 @@ signal pick_plant_requested(peer_id: int, plant_id: int)
 signal plant_picked_received(plant_id: int)
 signal plant_regrown_received(plant_id: int)
 signal plants_synced(picked: Array)
+signal attack_rabbit_requested(peer_id: int, rabbit_id: int)
+signal rabbits_received(snapshot: Dictionary)
+signal rabbit_hit_received(rabbit_id: int)
+signal rabbit_died_received(rabbit_id: int, pos: Vector2)
 signal state_received(state: Dictionary)
 signal chat_received(peer_id: int, text: String)
 
@@ -235,3 +239,29 @@ func plant_regrown(plant_id: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func plants_sync(picked: Array) -> void:
 	plants_synced.emit(picked)
+
+
+## Client -> server: go and attack a rabbit.
+@rpc("any_peer", "call_remote", "reliable")
+func attack_rabbit(rabbit_id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	attack_rabbit_requested.emit(multiplayer.get_remote_sender_id(), rabbit_id)
+
+
+## Server -> clients (20 times a second): every living rabbit,
+## {id: {"pos": Vector2, "hp": int, "mode": 0 normal / 1 fleeing / 2 eating}}.
+@rpc("authority", "call_remote", "unreliable_ordered")
+func rabbit_state(snapshot: Dictionary) -> void:
+	rabbits_received.emit(snapshot)
+
+
+## Server -> clients: a rabbit was hit / died (for the flash and the puff).
+@rpc("authority", "call_remote", "reliable")
+func rabbit_hit(rabbit_id: int) -> void:
+	rabbit_hit_received.emit(rabbit_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func rabbit_died(rabbit_id: int, pos: Vector2) -> void:
+	rabbit_died_received.emit(rabbit_id, pos)

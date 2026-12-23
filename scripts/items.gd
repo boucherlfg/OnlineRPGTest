@@ -14,6 +14,7 @@ const ITEMS := {
 	"flower_yellow": {"name": "Yellow Flower", "max_stack": 20},
 	"flower_pink": {"name": "Pink Flower", "max_stack": 20},
 	"flower_blue": {"name": "Blue Flower", "max_stack": 20},
+	"rabbit_meat": {"name": "Rabbit Meat", "max_stack": 10},
 }
 
 

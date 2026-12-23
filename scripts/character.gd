@@ -9,7 +9,6 @@ const H := 16
 const PIXEL := 4.0  # screen pixels per sprite pixel
 const BOB_SPEED := 6.5  # walk bob rate (hops/s = BOB_SPEED / PI)
 const BOB_HEIGHT := 5.0
-const ATTACK_PERIOD := 0.9  # seconds between hits (matches the server)
 const DASH_DISTANCE := 20.0
 const BODY_Y := -8.0  # sprite centre relative to the node (feet end up below it)
 const TOP := BODY_Y - H * PIXEL / 2.0  # y of the top of the sprite
@@ -142,6 +141,7 @@ var is_me := false
 var moving := false
 var chopping := false
 var attack_target: Variant = null  # Vector2: world position of what is being attacked
+var attack_period := 0.9  # seconds between hits (the server sends it: 0.9 for trees/boulders, 0.6 for rabbits)
 
 var _body: Node2D
 var _bubble: Label
@@ -258,7 +258,7 @@ func _process(delta: float) -> void:
 			_attack_time = 0.0
 		_attack_time += delta
 		var direction: Vector2 = (attack_target - position).normalized()
-		lunge = direction * DASH_DISTANCE * _lunge_amount(fposmod(_attack_time, ATTACK_PERIOD) / ATTACK_PERIOD)
+		lunge = direction * DASH_DISTANCE * _lunge_amount(fposmod(_attack_time, attack_period) / attack_period)
 	_was_chopping = chopping
 	var bob := 0.0
 	if _walk_grace > 0.0 and not chopping:

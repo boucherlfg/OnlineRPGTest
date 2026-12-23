@@ -10,6 +10,7 @@ const Items = preload("res://scripts/items.gd")
 const InventorySlot = preload("res://scripts/inventory_slot.gd")
 const Ground = preload("res://scripts/ground.gd")
 const Meadow = preload("res://scripts/meadow.gd")
+const Rabbit = preload("res://scripts/rabbit.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
@@ -22,6 +23,8 @@ var shown := {}    # peer_id -> interpolated position being drawn
 var _chars := {}   # peer_id -> Character node
 var _tree_nodes := {}  # tree cell -> TreeSprite
 var _boulder_nodes := {}  # boulder cell -> BoulderSprite
+var _rabbit_nodes := {}   # rabbit id -> Rabbit
+var _rabbit_goals := {}   # rabbit id -> latest server position (the node eases towards it)
 var _item_totals := {}  # item name -> how many the player carries (for +N popups)
 var _slot_icons: Array[TextureRect] = []
 var _slot_counts: Array[Label] = []
@@ -82,6 +85,11 @@ func _ready() -> void:
 	Net.item_updated_received.connect(_on_item_updated)
 	Net.inventory_received.connect(_on_inventory)
 	Net.notice_received.connect(_on_notice)
+	Net.rabbits_received.connect(_on_rabbits)
+	Net.rabbit_hit_received.connect(func(id: int) -> void:
+		if _rabbit_nodes.has(id):
+			_rabbit_nodes[id].hurt())
+	Net.rabbit_died_received.connect(func(id: int, pos: Vector2) -> void: _puff(pos + Vector2(0, -10)))
 	Net.plant_picked_received.connect(func(id: int) -> void: _ground.set_picked(id, true))
 	Net.plant_regrown_received.connect(func(id: int) -> void: _ground.set_picked(id, false))
 	Net.plants_synced.connect(func(picked: Array) -> void: _ground.reset_picked(picked))
@@ -89,14 +97,18 @@ func _ready() -> void:
 
 ## What a tap at this world point would act on: {"kind": "pile", "id": int},
 ## {"kind": "plant", "id": int} (a plant or flower in the meadow),
+## {"kind": "rabbit", "id": int},
 ## {"kind": "tree", "cell": Vector2i}, {"kind": "boulder", "cell": Vector2i},
 ## or {} if it would just be a move. Piles win; between a tree and a boulder
-## the one in front (lower on screen) wins. The tap handler and the cursor
+## the one in front (lower on screen) wins; a rabbit is checked before them. The tap handler and the cursor
 ## both use this, so what the cursor promises is what the tap does.
 func _interactable_at(point: Vector2) -> Dictionary:
 	var pile: Variant = _item_at(point)
 	if pile != null:
 		return {"kind": "pile", "id": pile}
+	var rabbit := _rabbit_at(point)
+	if rabbit >= 0:
+		return {"kind": "rabbit", "id": rabbit}
 	var tree: Variant = _tree_at(point)
 	var boulder: Variant = _boulder_at(point)
 	if tree == null and boulder == null:
@@ -261,6 +273,68 @@ func _clear_logs() -> void:
 	for item in _log_nodes.values():
 		item.queue_free()
 	_log_nodes.clear()
+
+
+## The server's latest rabbit positions: add, update and remove rabbit nodes.
+func _on_rabbits(snapshot: Dictionary) -> void:
+	for id in _rabbit_nodes.keys():
+		if not snapshot.has(id):  # died (the puff comes from the death event) or gone
+			_rabbit_nodes[id].queue_free()
+			_rabbit_nodes.erase(id)
+			_rabbit_goals.erase(id)
+	for id in snapshot:
+		var data: Dictionary = snapshot[id]
+		if not _rabbit_nodes.has(id):
+			var rabbit := Rabbit.new()
+			rabbit.position = data["pos"]
+			add_child(rabbit)
+			_rabbit_nodes[id] = rabbit
+		_rabbit_goals[id] = data["pos"]
+		_rabbit_nodes[id].mode = data["mode"]
+		_rabbit_nodes[id].set_hp(data["hp"])
+
+
+## Ease each rabbit towards where the server says it is, and animate it.
+func _update_rabbits(delta: float) -> void:
+	for id in _rabbit_nodes:
+		var node: Node2D = _rabbit_nodes[id]
+		var goal: Vector2 = _rabbit_goals[id]
+		var step := goal - node.position
+		node.moving = step.length() > 1.0
+		node.face(step.x)
+		node.position = node.position.lerp(goal, minf(1.0, delta * 12.0))
+
+
+## A little burst of dust at a world position.
+func _puff(pos: Vector2) -> void:
+	var p := CPUParticles2D.new()
+	p.position = pos
+	p.one_shot = true
+	p.amount = 14
+	p.lifetime = 0.6
+	p.explosiveness = 0.95
+	p.spread = 180.0
+	p.initial_velocity_min = 40.0
+	p.initial_velocity_max = 110.0
+	p.gravity = Vector2(0, 120)
+	p.scale_amount_min = 3.0
+	p.scale_amount_max = 5.0
+	p.color = Color(0.9, 0.88, 0.8)
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
+
+
+## The nearest rabbit under a world point, or -1.
+func _rabbit_at(point: Vector2) -> int:
+	var best := -1
+	var best_d := 26.0
+	for id in _rabbit_nodes:
+		var d: float = _rabbit_nodes[id].position.distance_to(point + Vector2(0, 10))
+		if d < best_d:
+			best = id
+			best_d = d
+	return best
 
 
 ## The ground pile under a screen-space-independent world point, if any.
@@ -611,6 +685,10 @@ func _on_disconnected() -> void:
 	shown.clear()
 	_clear_characters()
 	_clear_logs()
+	for rabbit in _rabbit_nodes.values():
+		rabbit.queue_free()
+	_rabbit_nodes.clear()
+	_rabbit_goals.clear()
 	_welcome.show()
 	_hud.hide()
 	_chat_bar.hide()
@@ -696,6 +774,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					Net.break_boulder.rpc_id(1, thing["cell"])
 				"plant":
 					Net.pick_plant.rpc_id(1, thing["id"])
+				"rabbit":
+					Net.attack_rabbit.rpc_id(1, thing["id"])
 				_:
 					Net.move_to.rpc_id(1, target)
 
@@ -715,10 +795,12 @@ func _process(delta: float) -> void:
 		_chars[id].moving = shown[id].distance_to(pos) > 3.0
 		_chars[id].chopping = targets[id].get("chopping", false)
 		_chars[id].attack_target = targets[id].get("target")
+		_chars[id].attack_period = targets[id].get("period", 0.9)
 	_marker_time = maxf(_marker_time - delta, 0.0)
 	var me := multiplayer.get_unique_id() if playing else -1
 	_update_camera(shown[me] if shown.has(me) else WorldMap.SIZE / 2.0)
 	_update_cursor()
+	_update_rabbits(delta)
 	if playing:
 		_hud.text = "%d online" % shown.size()
 	queue_redraw()

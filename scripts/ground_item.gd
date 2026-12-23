@@ -9,6 +9,8 @@ const BARK := Color("#6b4a2b")
 const WOOD := Color("#d2a96a")
 const TWIG := Color("#7d5a35")
 const LEAF := Color("#4f9a45")
+const MEAT := Color("#b5523b")
+const BONE := Color("#f0e6d0")
 const PLANT := Color("#5fa84a")
 const PLANT_TIP := Color("#b4e590")
 const STEM := Color("#3f7a35")
@@ -48,6 +50,27 @@ const FLOWER_MIDDLE := [
 
 # Per item: pixel size and colour layers (drawn back to front).
 const ART := {
+	"rabbit_meat": {
+		"size": Vector2i(8, 6),
+		"layers": [
+			{"color": BONE, "mask": [
+				"........",
+				"........",
+				"........",
+				"....#...",
+				".....#..",
+				"......##",
+			]},
+			{"color": MEAT, "mask": [
+				".####...",
+				"######..",
+				"######..",
+				".####...",
+				"........",
+				"........",
+			]},
+		],
+	},
 	"plant": {
 		"size": Vector2i(7, 6),
 		"layers": [

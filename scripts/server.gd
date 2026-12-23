@@ -19,6 +19,18 @@ const BOULDER_HP := 4           # hits to break a boulder
 const BOULDER_REGROW_TIME := 90.0
 const ROCKS_PER_BOULDER := 3
 const PLANT_REGROW_TIME := 120.0  # picked plants and flowers grow back after this
+const RABBIT_COUNT := 16
+const RABBIT_LEASH := 400.0         # 10 tiles ("10 m"): a rabbit never strays farther than this from its spawn point
+const RABBIT_HP := 3
+const RABBIT_WANDER_SPEED := 60.0
+const RABBIT_FLEE_SPEED := 200.0    # a bit slower than a player (220), so a chase can succeed
+const RABBIT_FLEE_TIME := 3.0       # seconds a rabbit keeps running after being hit
+const RABBIT_RESPAWN_TIME := 60.0
+const RABBIT_HUNGER_MIN := 20.0     # a rabbit looks for a plant to eat every 20-40 s
+const RABBIT_HUNGER_MAX := 40.0
+const RABBIT_EAT_TIME := 1.2
+const RABBIT_ATTACK_RANGE := 40.0   # how close a player must be to hit a rabbit
+const RABBIT_ATTACK_INTERVAL := 0.6
 const PICKUP_RADIUS := 26.0     # how close you must be to take a pile you clicked
 const LOG_LIFETIME := 120.0    # unclaimed logs vanish after this long
 const BRANCH_FIRST_MIN := 20.0      # nothing sheds sooner than this after the server starts, a
@@ -35,7 +47,7 @@ const DROP_MIN_DISTANCE := 56.0  # dropped items land this far from you (not on 
 const DROP_MAX_DISTANCE := 96.0  # ...and no farther than this
 
 # peer_id -> {"name", "pos", "path", "last_chat", "chop_cell" (Vector2i or
-# null), "pickup_plant" (meadow id or null), "chop_kind" ("tree" or "boulder"), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
+# null), "pickup_plant" (meadow id or null), "attack_rabbit" (rabbit id or null), "rabbit_replan", "chop_kind" ("tree" or "boulder"), "chop_timer", "chopping", "pickup_item" (ground item id or null), "inventory" (Items.SLOTS entries, each
 # null or {"item", "count"})}
 var players := {}
 var _tree_hp := {}  # standing tree cell -> hits left
@@ -43,6 +55,10 @@ var _regrow := {}   # felled tree cell -> seconds until it regrows
 var _boulder_hp := {}      # intact boulder cell -> hits left
 var _boulder_regrow := {}  # broken boulder cell -> seconds until it is back
 var _plant_regrow := {}    # picked plant/flower id (see Meadow) -> seconds until it grows back
+var _rabbits := {}         # rabbit id -> {"pos", "spawn", "hp", "state", "timer", "path", "hunger", ...}
+var _rabbit_spawns := {}   # rabbit id -> its permanent spawn point
+var _rabbit_respawn := {}  # dead rabbit id -> seconds until it is back
+var _rabbit_claims := {}   # plant id -> id of the rabbit walking to / eating it
 var _branch_timer := {}  # standing tree cell -> seconds until it sheds a branch
 var _rock_timer := {}    # standing boulder cell -> seconds until it sheds a rock
 var _items := {}    # ground item id -> {"item", "count", "pos", "age"}
@@ -76,6 +92,10 @@ func _ready() -> void:
 	Net.drop_requested.connect(_on_drop)
 	Net.pickup_requested.connect(_on_pickup)
 	Net.pick_plant_requested.connect(_on_pick_plant)
+	Net.attack_rabbit_requested.connect(_on_attack_rabbit)
+	for rabbit_id in RABBIT_COUNT:
+		_rabbit_spawns[rabbit_id] = WorldMap.cell_center(_random_open_cell())
+		_spawn_rabbit(rabbit_id)
 	print("Server listening on port ", Net.server_port())
 
 
@@ -102,6 +122,8 @@ func _on_join(id: int, player_name: String) -> void:
 		"chopping": false,
 		"pickup_item": null,
 		"pickup_plant": null,
+		"attack_rabbit": null,
+		"rabbit_replan": 0.0,
 		"inventory": _empty_inventory(),
 	}
 	Net.inventory.rpc_id(id, players[id]["inventory"])
@@ -125,6 +147,7 @@ func _on_peer_disconnected(id: int) -> void:
 func _stop_chopping(p: Dictionary) -> void:
 	p["pickup_item"] = null  # any new order also cancels a pending pickup
 	p["pickup_plant"] = null
+	p["attack_rabbit"] = null
 	p["chop_cell"] = null
 	p["chopping"] = false
 	p["chop_timer"] = 0.0
@@ -245,6 +268,8 @@ func _physics_process(delta: float) -> void:
 		_update_chopping(id, delta)
 		_update_pickup(id)
 		_update_plant_pickup(id)
+		_update_rabbit_attack(id, delta)
+	_update_rabbits(delta)
 	_update_regrowth(delta)
 	_update_boulder_regrowth(delta)
 	_update_plants(delta)
@@ -257,9 +282,24 @@ func _physics_process(delta: float) -> void:
 		for id in players:
 			var p: Dictionary = players[id]
 			state[id] = {"pos": p["pos"], "name": p["name"], "chopping": p["chopping"]}
-			if p["chopping"]:  # clients animate a dash towards the target
-				state[id]["target"] = WorldMap.cell_center(p["chop_cell"])
+			if p["chopping"]:  # clients animate a dash towards the target, in time with the hits
+				if p["attack_rabbit"] != null and _rabbits.has(p["attack_rabbit"]):
+					state[id]["target"] = _rabbits[p["attack_rabbit"]]["pos"]
+					state[id]["period"] = RABBIT_ATTACK_INTERVAL
+				elif p["chop_cell"] != null:
+					state[id]["target"] = WorldMap.cell_center(p["chop_cell"])
+					state[id]["period"] = CHOP_INTERVAL
 		Net.send_state.rpc(state)
+		var rabbits := {}
+		for rabbit_id in _rabbits:
+			var r: Dictionary = _rabbits[rabbit_id]
+			var mode := 0
+			if r["state"] == "flee":
+				mode = 1
+			elif r["state"] == "eat":
+				mode = 2
+			rabbits[rabbit_id] = {"pos": r["pos"], "hp": r["hp"], "mode": mode}
+		Net.rabbit_state.rpc(rabbits)
 
 
 func _advance(p: Dictionary, distance: float) -> void:
@@ -627,3 +667,240 @@ func _add_item(inv: Array, item: String, amount: int) -> int:
 			inv[i] = {"item": item, "count": add}
 			left -= add
 	return amount - left
+
+
+# --- Rabbits -----------------------------------------------------------------
+# States: "idle" (standing), "wander" (walking to a random spot), "to_plant"
+# (walking to a plant it wants), "eat" (eating it), "flee" (running from the
+# player who hit it). Rabbits never go farther than RABBIT_LEASH from their
+# spawn point, and only simulate while somebody is online.
+
+func _spawn_rabbit(rabbit_id: int) -> void:
+	var spawn: Vector2 = _rabbit_spawns[rabbit_id]
+	_rabbits[rabbit_id] = {
+		"pos": spawn, "spawn": spawn, "hp": RABBIT_HP,
+		"state": "idle", "timer": randf_range(0.5, 3.0), "path": PackedVector2Array(),
+		"hunger": randf_range(RABBIT_HUNGER_MIN, RABBIT_HUNGER_MAX),
+		"plant": -1, "flee_from": Vector2.ZERO, "flee_timer": 0.0, "replan": 0.0,
+	}
+
+
+func _update_rabbits(delta: float) -> void:
+	if players.is_empty():
+		return
+	for rabbit_id in _rabbit_respawn.keys():
+		_rabbit_respawn[rabbit_id] -= delta
+		if _rabbit_respawn[rabbit_id] <= 0.0:
+			_rabbit_respawn.erase(rabbit_id)
+			_spawn_rabbit(rabbit_id)
+	for rabbit_id in _rabbits.keys():
+		var r: Dictionary = _rabbits[rabbit_id]
+		r["hunger"] -= delta
+		match r["state"]:
+			"idle":
+				r["timer"] -= delta
+				if r["timer"] <= 0.0:
+					if r["hunger"] <= 0.0 and _rabbit_go_eat(rabbit_id, r):
+						pass
+					else:
+						_rabbit_wander(r)
+			"wander":
+				_rabbit_move(r, RABBIT_WANDER_SPEED * delta)
+				if r["path"].is_empty():
+					_rabbit_idle(r, randf_range(1.5, 4.0))
+			"to_plant":
+				_rabbit_move(r, RABBIT_WANDER_SPEED * delta)
+				if r["path"].is_empty():
+					if _plant_regrow.has(r["plant"]):  # eaten or picked meanwhile
+						_rabbit_release_plant(rabbit_id, r)
+						_rabbit_idle(r, 1.0)
+					else:
+						r["state"] = "eat"
+						r["timer"] = RABBIT_EAT_TIME
+			"eat":
+				r["timer"] -= delta
+				if r["timer"] <= 0.0:
+					_rabbit_finish_eating(rabbit_id, r)
+			"flee":
+				r["flee_timer"] -= delta
+				r["replan"] -= delta
+				if r["flee_timer"] <= 0.0:
+					_rabbit_idle(r, 1.0)
+				else:
+					if r["replan"] <= 0.0 or r["path"].is_empty():
+						_rabbit_flee_path(r)
+						r["replan"] = 0.5
+					_rabbit_move(r, RABBIT_FLEE_SPEED * delta)
+
+
+func _rabbit_idle(r: Dictionary, seconds: float) -> void:
+	r["state"] = "idle"
+	r["timer"] = seconds
+	r["path"] = PackedVector2Array()
+
+
+## Walk along the rabbit's path, never leaving the leash circle.
+func _rabbit_move(r: Dictionary, distance: float) -> void:
+	_advance(r, distance)
+	var offset: Vector2 = r["pos"] - r["spawn"]
+	if offset.length() > RABBIT_LEASH:
+		r["pos"] = r["spawn"] + offset.limit_length(RABBIT_LEASH)
+
+
+## A path to the cell of `to` (a world point), or an empty one if unreachable.
+func _rabbit_path_to(r: Dictionary, to: Vector2) -> PackedVector2Array:
+	var path := _astar.get_point_path(WorldMap.world_to_cell(r["pos"]), WorldMap.world_to_cell(to))
+	if path.size() > 1:
+		path.remove_at(0)  # the cell it is already in
+	return path
+
+
+func _rabbit_wander(r: Dictionary) -> void:
+	for attempt in 6:
+		var target: Vector2 = r["spawn"] + Vector2.from_angle(randf() * TAU) * randf_range(40.0, RABBIT_LEASH)
+		var cell := WorldMap.world_to_cell(target)
+		if WorldMap.is_blocked(cell):
+			continue
+		var path := _rabbit_path_to(r, WorldMap.cell_center(cell))
+		if not path.is_empty():
+			r["path"] = path
+			r["state"] = "wander"
+			return
+	_rabbit_idle(r, randf_range(1.0, 3.0))
+
+
+## The best escape: of a few spots inside the leash, the one farthest from the attacker.
+func _rabbit_flee_path(r: Dictionary) -> void:
+	var best := PackedVector2Array()
+	var best_d := -1.0
+	for attempt in 8:
+		var target: Vector2 = r["spawn"] + Vector2.from_angle(randf() * TAU) * randf_range(0.0, RABBIT_LEASH)
+		var cell := WorldMap.world_to_cell(target)
+		if WorldMap.is_blocked(cell):
+			continue
+		var d: float = WorldMap.cell_center(cell).distance_to(r["flee_from"])
+		if d <= best_d:
+			continue
+		var path := _rabbit_path_to(r, WorldMap.cell_center(cell))
+		if not path.is_empty():
+			best = path
+			best_d = d
+	if not best.is_empty():
+		r["path"] = best
+
+
+## Hungry: walk to the nearest plant or flower inside the leash that nobody else has claimed.
+func _rabbit_go_eat(rabbit_id: int, r: Dictionary) -> bool:
+	var best := -1
+	var best_d := INF
+	for plant in Meadow.pickables():
+		var plant_id: int = plant["id"]
+		if _plant_regrow.has(plant_id) or _rabbit_claims.has(plant_id):
+			continue
+		if plant["pos"].distance_to(r["spawn"]) > RABBIT_LEASH:
+			continue
+		var d: float = plant["pos"].distance_to(r["pos"])
+		if d < best_d:
+			best = plant_id
+			best_d = d
+	if best < 0:
+		return false
+	var plant_pos: Vector2 = Meadow.pickables()[best]["pos"]
+	var path := _rabbit_path_to(r, plant_pos)
+	if path.is_empty() and WorldMap.world_to_cell(r["pos"]) != WorldMap.world_to_cell(plant_pos):
+		return false  # unreachable
+	path.append(plant_pos)
+	r["path"] = path
+	r["plant"] = best
+	r["state"] = "to_plant"
+	_rabbit_claims[best] = rabbit_id
+	return true
+
+
+func _rabbit_release_plant(rabbit_id: int, r: Dictionary) -> void:
+	if r["plant"] >= 0 and _rabbit_claims.get(r["plant"], -1) == rabbit_id:
+		_rabbit_claims.erase(r["plant"])
+	r["plant"] = -1
+
+
+## Finished chewing: the plant is gone for everyone and regrows like a picked one.
+func _rabbit_finish_eating(rabbit_id: int, r: Dictionary) -> void:
+	var plant_id: int = r["plant"]
+	if plant_id >= 0 and not _plant_regrow.has(plant_id):
+		_plant_regrow[plant_id] = PLANT_REGROW_TIME
+		if _broadcast_possible():
+			Net.plant_picked.rpc(plant_id)
+	_rabbit_release_plant(rabbit_id, r)
+	r["hunger"] = randf_range(RABBIT_HUNGER_MIN, RABBIT_HUNGER_MAX)
+	_rabbit_idle(r, randf_range(1.5, 3.0))
+
+
+## --- player vs rabbit
+
+func _on_attack_rabbit(id: int, rabbit_id: int) -> void:
+	if not players.has(id) or not _rabbits.has(rabbit_id):
+		return
+	var p: Dictionary = players[id]
+	_stop_chopping(p)  # also cancels any other order
+	p["path"] = PackedVector2Array()
+	p["attack_rabbit"] = rabbit_id
+	p["rabbit_replan"] = 0.0
+
+
+## Chase the rabbit, and hit it every RABBIT_ATTACK_INTERVAL while in range.
+func _update_rabbit_attack(id: int, delta: float) -> void:
+	var p: Dictionary = players[id]
+	if p["attack_rabbit"] == null:
+		return
+	var rabbit_id: int = p["attack_rabbit"]
+	if not _rabbits.has(rabbit_id):  # killed (by someone) or gone
+		_stop_chopping(p)
+		return
+	var r: Dictionary = _rabbits[rabbit_id]
+	if p["pos"].distance_to(r["pos"]) <= RABBIT_ATTACK_RANGE:
+		p["path"] = PackedVector2Array()
+		p["chopping"] = true
+		p["chop_timer"] += delta
+		if p["chop_timer"] >= RABBIT_ATTACK_INTERVAL:
+			p["chop_timer"] -= RABBIT_ATTACK_INTERVAL
+			_hit_rabbit(id, rabbit_id)
+		return
+	p["chopping"] = false  # too far: run after it
+	p["chop_timer"] = 0.0
+	p["rabbit_replan"] -= delta
+	if p["rabbit_replan"] <= 0.0 or p["path"].is_empty():
+		p["rabbit_replan"] = 0.35
+		var path := _astar.get_point_path(WorldMap.world_to_cell(p["pos"]), WorldMap.world_to_cell(r["pos"]))
+		if path.size() > 1:
+			path.remove_at(0)
+		p["path"] = path
+
+
+func _hit_rabbit(attacker_id: int, rabbit_id: int) -> void:
+	var r: Dictionary = _rabbits[rabbit_id]
+	r["hp"] -= 1
+	if _broadcast_possible():
+		Net.rabbit_hit.rpc(rabbit_id)
+	if r["hp"] <= 0:
+		_kill_rabbit(attacker_id, rabbit_id)
+		return
+	_rabbit_release_plant(rabbit_id, r)
+	r["state"] = "flee"  # it runs from the attacker for a few seconds
+	r["flee_from"] = players[attacker_id]["pos"]
+	r["flee_timer"] = RABBIT_FLEE_TIME
+	r["replan"] = 0.0
+	r["path"] = PackedVector2Array()
+
+
+func _kill_rabbit(attacker_id: int, rabbit_id: int) -> void:
+	var r: Dictionary = _rabbits[rabbit_id]
+	print(players[attacker_id]["name"], " killed a rabbit")
+	_rabbit_release_plant(rabbit_id, r)
+	_spawn_item("rabbit_meat", 1, r["pos"])
+	if _broadcast_possible():
+		Net.rabbit_died.rpc(rabbit_id, r["pos"])
+	_rabbits.erase(rabbit_id)
+	_rabbit_respawn[rabbit_id] = RABBIT_RESPAWN_TIME
+	for pid in players:  # anyone chasing it stops right away
+		if players[pid]["attack_rabbit"] == rabbit_id:
+			_stop_chopping(players[pid])
