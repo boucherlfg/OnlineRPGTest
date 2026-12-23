@@ -33,6 +33,7 @@ signal plant_picked_received(plant_id: int)
 signal plant_regrown_received(plant_id: int)
 signal plants_synced(picked: Array)
 signal attack_rabbit_requested(peer_id: int, rabbit_id: int)
+signal craft_requested(peer_id: int, recipe_id: String)
 signal rabbits_received(snapshot: Dictionary)
 signal rabbit_hit_received(rabbit_id: int)
 signal rabbit_died_received(rabbit_id: int, pos: Vector2)
@@ -265,3 +266,11 @@ func rabbit_hit(rabbit_id: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func rabbit_died(rabbit_id: int, pos: Vector2) -> void:
 	rabbit_died_received.emit(rabbit_id, pos)
+
+
+## Client -> server: craft one batch of a recipe (see scripts/recipes.gd).
+@rpc("any_peer", "call_remote", "reliable")
+func craft(recipe_id: String) -> void:
+	if not multiplayer.is_server():
+		return
+	craft_requested.emit(multiplayer.get_remote_sender_id(), recipe_id)

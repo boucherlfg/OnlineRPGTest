@@ -10,6 +10,18 @@ const WOOD := Color("#d2a96a")
 const TWIG := Color("#7d5a35")
 const LEAF := Color("#4f9a45")
 const MEAT := Color("#b5523b")
+const PLANK := Color("#c69a5d")
+const PLANK_DARK := Color("#9c7440")
+const HANDLE := Color("#8a5a2b")
+const FLAME := Color("#f08a24")
+const FLAME_CORE := Color("#ffd84a")
+const COOKED := Color("#8a4a2a")
+const COOKED_LIGHT := Color("#c27a45")
+const INGOT := Color("#9aa5b3")
+const INGOT_LIGHT := Color("#dfe6ee")
+const INGOT_SHADE := Color("#6e7886")
+const CLOTH := Color("#efe6d0")
+const CROSS := Color("#d64545")
 const IRON_RUST := Color("#b5653a")
 const IRON_GLINT := Color("#e0a070")
 const COAL := Color("#2b2d31")
@@ -63,6 +75,202 @@ const FLOWER_MIDDLE := [
 
 # Per item: pixel size and colour layers (drawn back to front).
 const ART := {
+	"plank": {
+		"size": Vector2i(8, 5),
+		"layers": [
+			{"color": PLANK, "mask": [
+				"########",
+				"########",
+				"########",
+				"########",
+				"########",
+			]},
+			{"color": PLANK_DARK, "mask": [
+				"..#...#.",
+				"........",
+				"########",
+				"........",
+				".#...#..",
+			]},
+		],
+	},
+	"torch": {
+		"size": Vector2i(5, 9),
+		"layers": [
+			{"color": HANDLE, "mask": [
+				".....",
+				".....",
+				".....",
+				"..#..",
+				"..#..",
+				"..#..",
+				"..#..",
+				"..#..",
+				"..#..",
+			]},
+			{"color": FLAME, "mask": [
+				"..#..",
+				".###.",
+				".###.",
+				"..#..",
+				".....",
+				".....",
+				".....",
+				".....",
+				".....",
+			]},
+			{"color": FLAME_CORE, "mask": [
+				".....",
+				"..#..",
+				"..#..",
+				".....",
+				".....",
+				".....",
+				".....",
+				".....",
+				".....",
+			]},
+		],
+	},
+	"cooked_meat": {
+		"size": Vector2i(8, 6),
+		"layers": [
+			{"color": BONE, "mask": [
+				"........",
+				"........",
+				"........",
+				"....#...",
+				".....#..",
+				"......##",
+			]},
+			{"color": COOKED, "mask": [
+				".####...",
+				"######..",
+				"######..",
+				".####...",
+				"........",
+				"........",
+			]},
+			{"color": COOKED_LIGHT, "mask": [
+				"..##....",
+				".#......",
+				"........",
+				"........",
+				"........",
+				"........",
+			]},
+		],
+	},
+	"iron_ingot": {
+		"size": Vector2i(8, 4),
+		"layers": [
+			{"color": INGOT, "mask": [
+				".######.",
+				"########",
+				"########",
+				"########",
+			]},
+			{"color": INGOT_LIGHT, "mask": [
+				".######.",
+				"#.......",
+				"........",
+				"........",
+			]},
+			{"color": INGOT_SHADE, "mask": [
+				"........",
+				"........",
+				".######.",
+				"########",
+			]},
+		],
+	},
+	"stone_axe": {
+		"size": Vector2i(8, 8),
+		"layers": [
+			{"color": HANDLE, "mask": [
+				"........",
+				"...#....",
+				"...#....",
+				"...#....",
+				"...#....",
+				"...#....",
+				"...#....",
+				"...#....",
+			]},
+			{"color": ROCK, "mask": [
+				"..####..",
+				"..#####.",
+				"..####..",
+				"........",
+				"........",
+				"........",
+				"........",
+				"........",
+			]},
+			{"color": ROCK_LIGHT, "mask": [
+				"..##....",
+				"..#.....",
+				"........",
+				"........",
+				"........",
+				"........",
+				"........",
+				"........",
+			]},
+		],
+	},
+	"iron_pickaxe": {
+		"size": Vector2i(8, 8),
+		"layers": [
+			{"color": HANDLE, "mask": [
+				"........",
+				"........",
+				"...#....",
+				"...#....",
+				"...#....",
+				"...#....",
+				"...#....",
+				"...#....",
+			]},
+			{"color": INGOT, "mask": [
+				".######.",
+				"##....##",
+				"#......#",
+				"........",
+				"........",
+				"........",
+				"........",
+				"........",
+			]},
+			{"color": INGOT_LIGHT, "mask": [
+				"..###...",
+				".#......",
+				"........",
+				"........",
+				"........",
+				"........",
+				"........",
+				"........",
+			]},
+		],
+	},
+	"bandage": {
+		"size": Vector2i(7, 4),
+		"layers": [
+			{"color": CLOTH, "mask": [
+				".#####.",
+				"#######",
+				"#######",
+				".#####.",
+			]},
+			{"color": CROSS, "mask": [
+				"...#...",
+				"..###..",
+				"...#...",
+				".......",
+			]},
+		],
+	},
 	"iron": {
 		"size": Vector2i(8, 6),
 		"layers": [

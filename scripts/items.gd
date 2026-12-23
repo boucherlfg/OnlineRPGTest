@@ -21,6 +21,13 @@ const ITEMS := {
 	"coal": {"name": "Coal", "max_stack": 20},
 	"diamond": {"name": "Diamond", "max_stack": 10},
 	"flint": {"name": "Flint", "max_stack": 20},
+	"plank": {"name": "Plank", "max_stack": 20},
+	"torch": {"name": "Torch", "max_stack": 10},
+	"cooked_meat": {"name": "Cooked Meat", "max_stack": 10},
+	"iron_ingot": {"name": "Iron Ingot", "max_stack": 20},
+	"stone_axe": {"name": "Stone Axe", "max_stack": 1},
+	"iron_pickaxe": {"name": "Iron Pickaxe", "max_stack": 1},
+	"bandage": {"name": "Bandage", "max_stack": 10},
 }
 
 

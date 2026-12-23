@@ -5,6 +5,7 @@ extends Node
 const WorldMap = preload("res://scripts/world_map.gd")
 const Items = preload("res://scripts/items.gd")
 const Meadow = preload("res://scripts/meadow.gd")
+const Recipes = preload("res://scripts/recipes.gd")
 
 const SPEED := 220.0
 const MAX_NAME_LENGTH := 16
@@ -95,6 +96,7 @@ func _ready() -> void:
 	Net.pickup_requested.connect(_on_pickup)
 	Net.pick_plant_requested.connect(_on_pick_plant)
 	Net.attack_rabbit_requested.connect(_on_attack_rabbit)
+	Net.craft_requested.connect(_on_craft)
 	for rabbit_id in RABBIT_COUNT:
 		_rabbit_spawns[rabbit_id] = WorldMap.cell_center(_random_open_cell())
 		_spawn_rabbit(rabbit_id)
@@ -657,6 +659,52 @@ func _update_pickup(id: int) -> void:
 			Net.item_updated.rpc(item_id, item["count"])
 	else:
 		_remove_item(item_id)
+
+
+## Craft one batch of a recipe: all-or-nothing. The ingredients are taken and
+## the product added on a copy of the inventory, which only replaces the real
+## one if everything worked, so a failed craft never costs anything.
+func _on_craft(id: int, recipe_id: String) -> void:
+	if not players.has(id):
+		return
+	var recipe := Recipes.find(recipe_id)
+	if recipe.is_empty():
+		return
+	var p: Dictionary = players[id]
+	var inv: Array = p["inventory"].duplicate(true)
+	for item in recipe["inputs"]:
+		if not _take_from_inventory(inv, item, recipe["inputs"][item]):
+			Net.notice.rpc_id(id, "Missing ingredients")
+			Net.inventory.rpc_id(id, p["inventory"])  # resync the client's menu
+			return
+	var product: Dictionary = recipe["output"]
+	if _add_item(inv, product["item"], product["count"]) < product["count"]:
+		Net.notice.rpc_id(id, "Inventory full")
+		return
+	p["inventory"] = inv
+	Net.inventory.rpc_id(id, inv)
+	print(p["name"], " crafted ", product["count"], " ", product["item"])
+
+
+## Take `amount` of `item` out of an inventory (from any stacks). Returns false,
+## changing nothing, if there is not enough.
+func _take_from_inventory(inv: Array, item: String, amount: int) -> bool:
+	var have := 0
+	for slot in inv:
+		if slot != null and slot["item"] == item:
+			have += slot["count"]
+	if have < amount:
+		return false
+	var left := amount
+	for i in inv.size():
+		var slot = inv[i]
+		if slot != null and slot["item"] == item and left > 0:
+			var take := mini(left, slot["count"])
+			slot["count"] -= take
+			left -= take
+			if slot["count"] == 0:
+				inv[i] = null
+	return true
 
 
 func _empty_inventory() -> Array:

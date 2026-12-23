@@ -11,6 +11,7 @@ const InventorySlot = preload("res://scripts/inventory_slot.gd")
 const Ground = preload("res://scripts/ground.gd")
 const Meadow = preload("res://scripts/meadow.gd")
 const Rabbit = preload("res://scripts/rabbit.gd")
+const CraftingMenu = preload("res://scripts/crafting_menu.gd")
 
 const SIZE := 32.0
 const UI_FONT := 28
@@ -49,6 +50,8 @@ var _hud: Label
 var _camera: Camera2D
 var _ground: Node2D  # the Ground (plants/flowers can be picked)
 var _chat_bar: HBoxContainer
+var _crafting: PanelContainer
+var _craft_button: Button
 var _chat_edit: LineEdit
 
 
@@ -129,7 +132,8 @@ func _update_cursor() -> void:
 	var interactive := false
 	if playing:
 		var over_ui: bool = (_inv_bar.visible and _inv_bar.get_global_rect().has_point(_pointer)) \
-			or (_chat_bar.visible and _chat_bar.get_global_rect().has_point(_pointer))
+			or (_chat_bar.visible and _chat_bar.get_global_rect().has_point(_pointer)) \
+			or (_crafting.visible and _crafting.get_global_rect().has_point(_pointer))
 		interactive = not over_ui and not _interactable_at(_to_world(_pointer)).is_empty()
 	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if interactive else Input.CURSOR_ARROW)
 
@@ -454,7 +458,44 @@ func _build_welcome() -> void:
 	send.pressed.connect(_send_chat)
 	_chat_bar.add_child(send)
 	_build_inventory(layer)
+	_build_crafting(layer)
 	_name_edit.grab_focus()
+
+
+## The crafting menu (centre of the screen) and the Craft button (top-right).
+func _build_crafting(layer: CanvasLayer) -> void:
+	_crafting = CraftingMenu.new()
+	_crafting.anchor_left = 0.5
+	_crafting.anchor_right = 0.5
+	_crafting.anchor_top = 0.5
+	_crafting.anchor_bottom = 0.5
+	_crafting.offset_left = -340
+	_crafting.offset_right = 340
+	_crafting.offset_top = -440
+	_crafting.offset_bottom = 440
+	_crafting.hide()
+	_crafting.craft_requested.connect(func(recipe_id: String) -> void: Net.craft.rpc_id(1, recipe_id))
+	_crafting.close_requested.connect(func() -> void: _crafting.hide())
+	layer.add_child(_crafting)
+	_craft_button = Button.new()
+	_craft_button.text = "Craft"
+	_craft_button.anchor_left = 1.0
+	_craft_button.anchor_right = 1.0
+	_craft_button.offset_left = -170
+	_craft_button.offset_right = -16
+	_craft_button.offset_top = 12
+	_craft_button.offset_bottom = 84
+	_craft_button.add_theme_font_size_override("font_size", 28)
+	_craft_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_craft_button.pressed.connect(_toggle_crafting)
+	_craft_button.hide()
+	layer.add_child(_craft_button)
+
+
+func _toggle_crafting() -> void:
+	_crafting.visible = not _crafting.visible
+	if _crafting.visible:
+		_crafting.refresh(_inventory)
 
 
 ## 10-slot inventory bar, bottom-right (see _layout_inventory for placement).
@@ -567,6 +608,8 @@ func _layout_inventory() -> void:
 func _on_inventory(slots: Array) -> void:
 	_inventory = slots.duplicate(true)
 	_refresh_slots()
+	if _crafting != null:
+		_crafting.refresh(_inventory)
 	var totals := {}
 	for slot in _inventory:
 		if slot != null:
@@ -661,6 +704,7 @@ func _on_connected() -> void:
 	_hud.show()
 	_chat_bar.show()
 	_inv_bar.show()
+	_craft_button.show()
 
 
 func _on_failed() -> void:
@@ -693,6 +737,8 @@ func _on_disconnected() -> void:
 	_hud.hide()
 	_chat_bar.hide()
 	_inv_bar.hide()
+	_craft_button.hide()
+	_crafting.hide()
 	_item_totals = {}
 	_on_inventory([])
 	_status_label.text = "Disconnected from server."
@@ -749,12 +795,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			_select_slot(key - KEY_1)
 		elif key == KEY_0:
 			_select_slot(9)
+		elif key == KEY_C:
+			_toggle_crafting()
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# Never treat taps on (or near) the chat bar as movement; the bar is
 		# padded for fat fingers and for the on-screen keyboard shifting layout.
 		if _chat_bar.visible and _chat_bar.get_global_rect().grow(16.0).has_point(event.position):
 			return
 		if _inv_bar.visible and _inv_bar.get_global_rect().grow(8.0).has_point(event.position):
+			return
+		if _crafting.visible and _crafting.get_global_rect().has_point(event.position):
 			return
 		# While typing, a tap on the map only dismisses the keyboard.
 		if _chat_edit.has_focus():
