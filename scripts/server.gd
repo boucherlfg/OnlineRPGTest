@@ -892,11 +892,23 @@ func _hit_rabbit(attacker_id: int, rabbit_id: int) -> void:
 	r["path"] = PackedVector2Array()
 
 
+## A spot 18-32px from `pos` that is not inside a tree or boulder (or `pos` itself).
+func _scatter_near(pos: Vector2) -> Vector2:
+	for attempt in 8:
+		var spot := pos + Vector2.from_angle(randf() * TAU) * randf_range(18.0, 32.0)
+		if not WorldMap.is_blocked(WorldMap.world_to_cell(spot)):
+			return spot
+	return pos
+
+
 func _kill_rabbit(attacker_id: int, rabbit_id: int) -> void:
 	var r: Dictionary = _rabbits[rabbit_id]
 	print(players[attacker_id]["name"], " killed a rabbit")
 	_rabbit_release_plant(rabbit_id, r)
+	# Loot: meat, 1-2 bones and 1-2 fur, scattered close together where it fell.
 	_spawn_item("rabbit_meat", 1, r["pos"])
+	_spawn_item("bone", randi_range(1, 2), _scatter_near(r["pos"]))
+	_spawn_item("fur", randi_range(1, 2), _scatter_near(r["pos"]))
 	if _broadcast_possible():
 		Net.rabbit_died.rpc(rabbit_id, r["pos"])
 	_rabbits.erase(rabbit_id)
