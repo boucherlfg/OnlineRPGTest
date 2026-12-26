@@ -24,6 +24,7 @@ const RECIPES := [
 	{"id": "cooked_meat", "station": "smelting_station", "inputs": {"rabbit_meat": 1, "branch": 1}, "output": {"item": "cooked_meat", "count": 1}},
 	{"id": "iron_ingot", "station": "smelting_station", "inputs": {"iron": 2, "coal": 1}, "output": {"item": "iron_ingot", "count": 1}},
 	# At an anvil:
+	{"id": "iron_axe", "station": "anvil", "inputs": {"iron_ingot": 2, "branch": 2}, "output": {"item": "iron_axe", "count": 1}},
 	{"id": "iron_pickaxe", "station": "anvil", "inputs": {"iron_ingot": 2, "branch": 2}, "output": {"item": "iron_pickaxe", "count": 1}},
 ]
 

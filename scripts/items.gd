@@ -26,6 +26,7 @@ const ITEMS := {
 	"cooked_meat": {"name": "Cooked Meat", "max_stack": 10},
 	"iron_ingot": {"name": "Iron Ingot", "max_stack": 20},
 	"stone_axe": {"name": "Stone Axe", "max_stack": 1, "tip": "Carry it to chop trees"},
+	"iron_axe": {"name": "Iron Axe", "max_stack": 1, "tip": "Chops trees faster"},
 	"stone_pickaxe": {"name": "Stone Pickaxe", "max_stack": 1, "tip": "Carry it to break boulders"},
 	"iron_pickaxe": {"name": "Iron Pickaxe", "max_stack": 1, "tip": "Breaks boulders twice as fast"},
 	"bandage": {"name": "Bandage", "max_stack": 10},

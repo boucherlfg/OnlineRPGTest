@@ -5,6 +5,7 @@ extends RefCounted
 
 const TOOLS := {
 	"stone_axe": {"kind": "axe", "power": 1},
+	"iron_axe": {"kind": "axe", "power": 2},  # fells a tree in 2 hits instead of 3
 	"stone_pickaxe": {"kind": "pickaxe", "power": 1},
 	"iron_pickaxe": {"kind": "pickaxe", "power": 2},  # breaks boulders twice as fast
 }

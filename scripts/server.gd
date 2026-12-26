@@ -376,7 +376,7 @@ func _update_chopping(id: int, delta: float) -> void:
 
 
 func _hit_tree(id: int, tree: Vector2i) -> void:
-	var hp: int = _tree_hp[tree] - 1
+	var hp: int = _tree_hp[tree] - Tools.best_power(players[id]["inventory"], "axe")  # iron fells a tree in 2 hits
 	if hp > 0:
 		_tree_hp[tree] = hp
 		if _broadcast_possible():
